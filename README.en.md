@@ -73,6 +73,9 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
   ./install.sh all
   ```
 
+<details>
+<summary>Expand individual module commands (11)</summary>
+
 * Bootstrap Homebrew/Linuxbrew & sync Brewfile
 
   ```bash
@@ -139,17 +142,20 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
   ./install.sh --dump-extensions
   ```
 
+</details>
+
 ---
 
 ## Structure
 
 ```text
 dotconfig/
+├── .github/                      # CI/Release workflows & Issue/PR templates
 ├── install.sh                    # Bash 3.2+ orchestrator & web bootstrapper
 ├── Brewfile                      # CLI tools & macOS-only Casks / fonts (OS.mac? guarded)
 ├── README.md / README.en.md      # Main summary docs (Korean / English)
 ├── CLAUDE.md / CLAUDE.ko.md      # Repository maintenance guidelines (AGENTS.md -> CLAUDE.md)
-├── docs/                         # Local architecture guide mirrors
+├── docs/                         # Local offline mirrors of GitHub Wiki architecture guides
 ├── nvim/                         # LazyVim v14+, Obsidian auto-scan, devcontainer.nvim
 ├── zsh/                          # Zsh (.zshrc, .zprofile, .p10k.zsh)
 ├── git/                          # Global .gitconfig (histogram diff, SSH signing) & .gitignore
@@ -169,9 +175,9 @@ Detailed architecture diagrams, ADR records, and module internals live in the [G
 
 | Area | Summary | Wiki Page |
 | :--- | :--- | :--- |
-| **3-Vendor AI Harness** | Payload-normalized `hook.py` guards, ephemeral Docker formatter, 13 subagents, shared skills & MCP sync | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) |
-| **Multi-Account Git & Terminal** | Directory-scoped `includeIf` Git/SSH keys, Step 1 fonts, standalone `tmux`, Alacritty/WezTerm choice + auto-cleanup | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) |
-| **Automated Fixes** | Docker v29+ `i.Action` patch, WhichKey AI chat guards, `~/goinfre` isolation, SSH `EDITOR`, Obsidian fallback | [Troubleshooting](https://github.com/gdtknight/dotconfig/wiki/Troubleshooting) |
+| **3-Vendor AI Harness** | Payload-normalized `hook.py` guards, ephemeral Docker formatter, 13 subagents, shared skills & MCP sync | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) *(Korean)* |
+| **Multi-Account Git & Terminal** | Directory-scoped `includeIf` Git/SSH keys, Step 1 fonts, standalone `tmux`, Alacritty/WezTerm choice + auto-cleanup | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) *(Korean)* |
+| **Automated Fixes** | Docker v29+ `i.Action` patch, WhichKey AI chat guards, `~/goinfre` isolation, SSH `EDITOR`, Obsidian fallback | [Troubleshooting](https://github.com/gdtknight/dotconfig/wiki/Troubleshooting) *(Korean)* |
 
 ---
 
@@ -180,9 +186,9 @@ Detailed architecture diagrams, ADR records, and module internals live in the [G
 | Document | Scope | Location |
 | :--- | :--- | :--- |
 | **Wiki Home** | Complete technical documentation index | [Wiki Home](https://github.com/gdtknight/dotconfig/wiki) |
-| **Architecture Guide (English)** | C4 context, runtime flows, bottom-up order, symlink table, ADR-01 to ADR-05 | [Architecture-EN](https://github.com/gdtknight/dotconfig/wiki/Architecture-EN) |
-| **아키텍처 가이드 (한국어)** | Korean architecture guide & ADR-01 to ADR-05 | [Architecture](https://github.com/gdtknight/dotconfig/wiki/Architecture) |
-| **Branch Strategy & Release** | Protected `main`, Issue/PR -> `dev`, Release PR + README/Wiki sync | [Branch-Strategy-and-Release](https://github.com/gdtknight/dotconfig/wiki/Branch-Strategy-and-Release) |
+| **Architecture Guide (English)** | C4 context, runtime flows, bottom-up order, symlink table, ADR-01 to ADR-04 | [Wiki: Architecture-EN](https://github.com/gdtknight/dotconfig/wiki/Architecture-EN) · [Local Mirror](./docs/ARCHITECTURE.md) |
+| **아키텍처 가이드 (한국어)** | Korean architecture guide & ADR-01 to ADR-04 | [Wiki: Architecture](https://github.com/gdtknight/dotconfig/wiki/Architecture) · [Local Mirror](./docs/ARCHITECTURE.ko.md) |
+| **Branch Strategy & Release** | Protected `main`, Issue/PR -> `dev`, Release PR + README/Wiki sync | [Branch-Strategy-and-Release](https://github.com/gdtknight/dotconfig/wiki/Branch-Strategy-and-Release) *(Korean)* |
 | **Contributor Guidelines** | SSoT rules, cross-vendor sync & Git workflow | [CLAUDE.md](./CLAUDE.md) · [CLAUDE.ko.md](./CLAUDE.ko.md) |
 
 ---

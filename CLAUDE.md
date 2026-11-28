@@ -39,8 +39,9 @@ This repository is the central configuration repository managing macOS and Linux
 
 ## 3. Script & Documentation Integrity
 
-1. **Synchronized Updates (`install.sh`, `README*.md`, `docs/`)**:
-   - Whenever modules, files, templates, or packages are added or removed, keep `install.sh` link functions and the bilingual documentation (`README.md`, `README.en.md`, `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE.ko.md`) aligned in the same change.
+1. **Synchronized Updates (`install.sh`, `README*.md`, `docs/`, Wiki)**:
+   - Whenever modules, files, templates, or packages are added or removed, keep `install.sh` link functions and bilingual documentation (`README.md`, `README.en.md`, `docs/ARCHITECTURE.md`, `docs/ARCHITECTURE.ko.md`) aligned in the same change.
+   - `docs/ARCHITECTURE.md` and `docs/ARCHITECTURE.ko.md` act as 1:1 local offline mirrors of the GitHub Wiki `Architecture-EN.md` and `Architecture.md` pages.
    - Preserve the `AGENTS.md -> CLAUDE.md` symlink.
 
 2. **Compatibility & Safety Guarantees**:
@@ -56,7 +57,7 @@ This repository is the central configuration repository managing macOS and Linux
    - Run `./install.sh <module>` when needed to verify symlink creation and CLI integration directly.
 3. **Branch Strategy & Release Flow (`main` Protected / `dev` Integration)**:
    - **`main`**: Protected release branch (direct push blocked; accepts PRs only from `dev`, `release/*`, or `hotfix/*` with passing `verify` CI).
-   - **`dev`**: Active integration branch. Register a GitHub Issue first (`.github/ISSUE_TEMPLATE/`), branch off `dev` (`feat/<N>-<desc>`, `fix/<N>-<desc>`, `refactor/<N>-<desc>`, `docs/<N>-<desc>`), and merge back into `dev` via PR (`Closes #<N>`).
+   - **`dev`**: Active integration branch. Register a GitHub Issue first (`.github/ISSUE_TEMPLATE/`), branch off `dev` (`feat/<N>-<desc>`, `fix/<N>-<desc>`, `refactor/<N>-<desc>`, `docs/<N>-<desc>`), and merge back into `dev` via PR (`Closes #<N>`). Because `main` is the repository's default branch, merging into `dev` does **not** auto-close linked issues via `Closes #<N>` — run `gh issue close <N> --reason completed` explicitly after merging into `dev`.
    - **Release & Documentation Sync (`dev` -> `main` + Tag/Release)**:
      1. Update `README.md`, `README.en.md`, `docs/ARCHITECTURE*.md`, and the GitHub Wiki (`gdtknight/dotconfig.wiki.git`) to match accumulated `dev` changes.
      2. Open a Release PR from `dev` into `main` using `.github/PULL_REQUEST_TEMPLATE/release.md` and confirm the `verify` CI check passes before merging.
