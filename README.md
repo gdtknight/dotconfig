@@ -73,6 +73,9 @@ macOS와 `sudo` 없는 Ubuntu 클러스터·컨테이너 환경을 하나의 선
   ./install.sh all
   ```
 
+<details>
+<summary>모듈별 단독 실행 명령 펼치기 (11개)</summary>
+
 * Homebrew / Rootless Linuxbrew 부트스트랩 및 Brewfile 동기화
 
   ```bash
@@ -139,17 +142,20 @@ macOS와 `sudo` 없는 Ubuntu 클러스터·컨테이너 환경을 하나의 선
   ./install.sh --dump-extensions
   ```
 
+</details>
+
 ---
 
 ## 저장소 구조
 
 ```text
 dotconfig/
+├── .github/                      # CI/Release 워크플로 & Issue/PR 템플릿
 ├── install.sh                    # Bash 3.2+ 통합 오케스트레이터 & 웹 부트스트래퍼
 ├── Brewfile                      # CLI 도구 및 macOS 전용 Cask / 폰트 (if OS.mac? 분기)
 ├── README.md / README.en.md      # 저장소 요약 문서 (한국어 / English)
 ├── CLAUDE.md / CLAUDE.ko.md      # 저장소 작업 규칙 (AGENTS.md -> CLAUDE.md)
-├── docs/                         # 저장소 내 아키텍처 원본 문서
+├── docs/                         # GitHub Wiki 아키텍처 문서 로컬 미러 (국문 / 영문)
 ├── nvim/                         # LazyVim v14+, Obsidian 동적 스캔, devcontainer.nvim
 ├── zsh/                          # Zsh (.zshrc, .zprofile, .p10k.zsh)
 ├── git/                          # 전역 .gitconfig (histogram diff, SSH 서명) & .gitignore
@@ -180,8 +186,8 @@ dotconfig/
 | 문서 | 설명 | 위치 |
 | :--- | :--- | :--- |
 | **Wiki 홈** | 전체 기술 문서 인덱스 | [Wiki Home](https://github.com/gdtknight/dotconfig/wiki) |
-| **아키텍처 가이드 (한국어)** | C4 계층도, 런타임 시퀀스, 계층형 설치 순서, 심볼릭 링크 매핑, ADR-01~05 | [Architecture](https://github.com/gdtknight/dotconfig/wiki/Architecture) |
-| **Architecture Guide (English)** | C4 context, runtime flows, symlink mapping, ADR-01 to ADR-05 | [Architecture-EN](https://github.com/gdtknight/dotconfig/wiki/Architecture-EN) |
+| **아키텍처 가이드 (한국어)** | C4 계층도, 런타임 시퀀스, 계층형 설치 순서, 심볼릭 링크 매핑, ADR-01~04 | [Wiki: Architecture](https://github.com/gdtknight/dotconfig/wiki/Architecture) · [로컬 미러](./docs/ARCHITECTURE.ko.md) |
+| **Architecture Guide (English)** | C4 context, runtime flows, symlink mapping, ADR-01 to ADR-04 | [Wiki: Architecture-EN](https://github.com/gdtknight/dotconfig/wiki/Architecture-EN) · [Local Mirror](./docs/ARCHITECTURE.md) |
 | **브랜치 전략 및 릴리스** | `main` 보호, Issue/PR → `dev` 통합, Release PR + README/Wiki 동기화 | [Branch-Strategy-and-Release](https://github.com/gdtknight/dotconfig/wiki/Branch-Strategy-and-Release) |
 | **저장소 유지보수 규칙** | SSoT, 3사 에이전트·문서 동기화, Git 워크플로우 규칙 | [CLAUDE.ko.md](./CLAUDE.ko.md) · [CLAUDE.md](./CLAUDE.md) |
 
