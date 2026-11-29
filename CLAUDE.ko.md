@@ -51,13 +51,15 @@ macOS 및 Linux 환경 설정(Neovim, LLM 에이전트, IDE, 셸, 터미널 도�
    - 파일 수정 후 반드시 `./install.sh --dry-run <module>` 또는 `./install.sh --dry-run all` 실행으로 구문 오류 및 의도치 않은 덮어쓰기 점검
 2. **동작 검증**:
    - 필요 시 `./install.sh <module>` 직접 실행으로 심볼릭 링크 생성 및 CLI 연동 확인
-3. **브랜치 전략 및 릴리스 절차 (`main` 보호 / `dev` 통합)**:
-   - **`main`**: 보호된 릴리스 브랜치 (직접 푸시 금지; `verify` CI 통과 및 `dev`, `release/*`, `hotfix/*` 출발 PR 머지만 허용)
+3. **브랜치 전략 및 릴리스 절차 (`main` 보호 / `dev` 통합 / `release/*` 안정화)**:
+   - **`main`**: 보호된 릴리스 브랜치 (직접 푸시 금지; `verify` CI 통과 및 `release/*`·`hotfix/*` 출발 PR 머지만 허용, `dev` → `main` 직행 PR은 `ci.yml`에서 차단)
    - **`dev`**: 일상 통합 브랜치. GitHub Issue 등록(`.github/ISSUE_TEMPLATE/`) 후 `dev`에서 작업 브랜치(`feat/<N>-<desc>`, `fix/<N>-<desc>`, `refactor/<N>-<desc>`, `docs/<N>-<desc>`)를 분기해 PR(`Closes #<N>`)로 `dev`에 머지
-   - **`dev` PR 머지 후 이슈 종료 규칙**: 저장소 기본 브랜치가 `main`이므로 `dev` 머지 시 `Closes #<N>` 자동 종료 미동작 → `dev` 머지 직후 `gh issue close <N> --reason completed` 명시 실행 (단, `dev` → `main` Release PR은 머지 시 연관 릴리스 이슈 자동 종료)
-   - **릴리스 및 문서 동기화 (`dev` → `main` + Tag/Release)**:
-     1. `dev` 누적 변경사항에 맞춰 `README.md`, `README.en.md`, `docs/ARCHITECTURE*.md`, GitHub Wiki(`gdtknight/dotconfig.wiki.git`) 최신화
-     2. `.github/PULL_REQUEST_TEMPLATE/release.md` 기준으로 `dev` → `main` Release PR 생성 후 `verify` CI 통과 및 머지
-     3. `main` 최신 커밋에 버전 태그(`git tag vX.Y.Z && git push origin vX.Y.Z`) 푸시 → `.github/workflows/release.yml`이 GitHub Release 자동 생성
+   - **`dev` PR 머지 후 이슈 종료 규칙**: 저장소 기본 브랜치가 `main`이므로 `dev` 머지 시 `Closes #<N>` 자동 종료 미동작 → `dev` 머지 직후 `gh issue close <N> --reason completed` 명시 실행 (단, `release/*` → `main` Release PR은 머지 시 연관 릴리스 이슈 자동 종료)
+   - **릴리스 및 문서 동기화 (`dev` → `release/vX.Y.Z` → `main` → `dev`)**:
+     1. `.github/workflows/release-cut.yml`(`workflow_dispatch`) 실행으로 `dev`에서 `release/vX.Y.Z` 분기, 선택적 `vX.Y.Z-rc.1` Pre-release 발행 및 `main` 대상 Draft Release PR 자동 생성
+     2. `release/vX.Y.Z`에서 `README.md`, `README.en.md`, `docs/ARCHITECTURE*.md`, GitHub Wiki(`gdtknight/dotconfig.wiki.git`) 최신화 및 안정화 수정 후 Draft PR을 **Ready for review**로 전환해 `verify` CI 검증
+     3. `.github/release.yml` 자동 분류를 위해 반드시 **Create a merge commit**으로 `main` 머지 (Squash 금지)
+     4. `main` 최신 커밋에 annotated 태그(`git tag -a vX.Y.Z -m "Release vX.Y.Z" && git push origin vX.Y.Z`) 푸시 → `.github/workflows/release.yml`이 Draft Release 생성 → 노트 검수 후 Publish 및 Milestone 종료
+     5. `.github/workflows/backmerge.yml`로 자동 생성된 `main` → `dev` Back-merge PR을 **Create a merge commit**으로 머지해 릴리스 변경분 역동기화
 4. **Git 커밋 규격**:
    - **Conventional Commits**(`feat:`, `fix:`, `refactor:`, `docs:`, `chore:` 등) 및 **Chris Beams 7원칙**(영문 명령형, 50자 이하 제목, 마침표 생략) 엄격 준수
