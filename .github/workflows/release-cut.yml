@@ -105,6 +105,11 @@ jobs:
           BRANCH: ${{ steps.validate.outputs.branch }}
           AHEAD: ${{ steps.validate.outputs.ahead }}
         run: |
+          ASSIGNEE="${GITHUB_ACTOR}"
+          case "${ASSIGNEE}" in
+            *"[bot]") ASSIGNEE="${GITHUB_REPOSITORY_OWNER}" ;;
+          esac
+
           MILESTONE_ARGS=()
           if gh api "repos/${GITHUB_REPOSITORY}/milestones?state=open&per_page=100" --jq '.[].title' | grep -Fxq "${VERSION}"; then
             MILESTONE_ARGS=(--milestone "${VERSION}")
@@ -134,6 +139,7 @@ jobs:
             --head "${BRANCH}" \
             --title "release: ${VERSION}" \
             --label release \
+            --assignee "${ASSIGNEE}" \
             "${MILESTONE_ARGS[@]}" \
             --body-file /tmp/release_pr_body.md)
 
