@@ -1,0 +1,163 @@
+name: Release Cut
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (e.g. v1.1.1 or 1.1.1)"
+        required: true
+        type: string
+      create_rc_tag:
+        description: "Also create vX.Y.Z-rc.1 tag and publish RC Pre-release"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+jobs:
+  cut:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
+
+      - name: Validate version and branch state
+        id: validate
+        env:
+          RAW_VERSION: ${{ inputs.version }}
+        run: |
+          CLEAN="${RAW_VERSION#v}"
+          if ! [[ "${CLEAN}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "ERROR: Invalid SemVer '${RAW_VERSION}'. Expected format: vX.Y.Z or X.Y.Z"
+            exit 1
+          fi
+
+          VERSION="v${CLEAN}"
+          BRANCH="release/${VERSION}"
+
+          git fetch origin main dev --tags
+
+          if git ls-remote --exit-code --heads origin "${BRANCH}" >/dev/null 2>&1; then
+            echo "ERROR: Branch '${BRANCH}' already exists on origin."
+            exit 1
+          fi
+
+          if git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&1; then
+            echo "ERROR: Tag '${VERSION}' already exists on origin."
+            exit 1
+          fi
+
+          AHEAD_COUNT=$(git rev-list --count origin/main..origin/dev)
+          if [ "${AHEAD_COUNT}" -eq 0 ]; then
+            echo "ERROR: 'origin/dev' has no new commits ahead of 'origin/main'."
+            exit 1
+          fi
+
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "branch=${BRANCH}" >> "${GITHUB_OUTPUT}"
+          echo "ahead=${AHEAD_COUNT}" >> "${GITHUB_OUTPUT}"
+
+      - name: Create and push release branch
+        env:
+          BRANCH: ${{ steps.validate.outputs.branch }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}" origin/dev
+          git push -u origin "${BRANCH}"
+
+      - name: Create RC tag and Pre-release (optional)
+        if: inputs.create_rc_tag == true
+        id: rc
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
+          VERSION: ${{ steps.validate.outputs.version }}
+          BRANCH: ${{ steps.validate.outputs.branch }}
+        run: |
+          RC_TAG="${VERSION}-rc.1"
+          git tag -a "${RC_TAG}" -m "Release Candidate ${RC_TAG}"
+          git push origin "${RC_TAG}"
+          if gh release view "${RC_TAG}" >/dev/null 2>&1; then
+            echo "Pre-release ${RC_TAG} already exists."
+          else
+            gh release create "${RC_TAG}" \
+              --title "${RC_TAG}" \
+              --prerelease \
+              --generate-notes \
+              --target "${BRANCH}"
+          fi
+          RC_URL=$(gh release view "${RC_TAG}" --json url --jq '.url')
+          echo "rc_tag=${RC_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "rc_url=${RC_URL}" >> "${GITHUB_OUTPUT}"
+
+      - name: Open Draft Release PR to main
+        id: pr
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
+          VERSION: ${{ steps.validate.outputs.version }}
+          BRANCH: ${{ steps.validate.outputs.branch }}
+          AHEAD: ${{ steps.validate.outputs.ahead }}
+        run: |
+          MILESTONE_ARGS=()
+          if gh api "repos/${GITHUB_REPOSITORY}/milestones?state=open&per_page=100" --jq '.[].title' | grep -Fxq "${VERSION}"; then
+            MILESTONE_ARGS=(--milestone "${VERSION}")
+          fi
+
+          cat <<EOF > /tmp/release_pr_body.md
+          ## 릴리스 개요
+          - **릴리스 버전**: \`${VERSION}\`
+          - **반영 경로**: \`${BRANCH}\` → \`main\` (\`dev\` 기준 ${AHEAD}개 커밋 포함)
+
+          ## 문서 동기화 체크리스트 (필수)
+          - [ ] \`README.md\` / \`README.en.md\` 최신 상태 반영 (단일 명령 코드 블록 유지)
+          - [ ] GitHub Wiki (\`gdtknight/dotconfig.wiki.git\`) 상세 문서 업데이트 완료
+          - [ ] \`docs/ARCHITECTURE.ko.md\` / \`docs/ARCHITECTURE.md\` 동기화 확인
+
+          ## 검증 및 릴리스 절차
+          - [ ] 안정화·문서 수정 완료 후 PR을 **Ready for review**로 전환 (\`verify\` CI 자동 실행)
+          - [ ] \`verify\` CI 통과 후 **Create a merge commit**으로 \`main\` 머지 (Squash 금지)
+          - [ ] \`main\` 최신 커밋에 \`git tag -a ${VERSION} -m "Release ${VERSION}" && git push origin ${VERSION}\` 실행
+          - [ ] 자동 생성된 Draft Release 노트 검수 후 **Publish release** 및 Milestone \`${VERSION}\` 종료
+          - [ ] 자동 생성된 \`main\` → \`dev\` Back-merge PR을 **Create a merge commit**으로 머지
+          EOF
+
+          PR_URL=$(gh pr create \
+            --draft \
+            --base main \
+            --head "${BRANCH}" \
+            --title "release: ${VERSION}" \
+            --label release \
+            "${MILESTONE_ARGS[@]}" \
+            --body-file /tmp/release_pr_body.md)
+
+          echo "pr_url=${PR_URL}" >> "${GITHUB_OUTPUT}"
+
+      - name: Write workflow summary
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+          BRANCH: ${{ steps.validate.outputs.branch }}
+          PR_URL: ${{ steps.pr.outputs.pr_url }}
+          RC_TAG: ${{ steps.rc.outputs.rc_tag }}
+          RC_URL: ${{ steps.rc.outputs.rc_url }}
+        run: |
+          {
+            echo "### Release Cut Complete: \`${VERSION}\`"
+            echo "- **Branch**: \`${BRANCH}\`"
+            echo "- **Draft Release PR**: ${PR_URL}"
+            if [ -n "${RC_TAG}" ]; then
+              echo "- **RC Pre-release**: [${RC_TAG}](${RC_URL})"
+            fi
+            echo ""
+            echo "#### Next Steps"
+            echo "1. Sync docs/Wiki or push hardening fixes to \`${BRANCH}\`."
+            echo "2. Mark the Draft PR **Ready for review** so \`CI / verify\` runs automatically."
+            echo "3. Merge into \`main\` with a merge commit (do not squash)."
+            echo "4. Tag \`main\` with \`git tag -a ${VERSION} -m \"Release ${VERSION}\" && git push origin ${VERSION}\`."
+          } >> "${GITHUB_STEP_SUMMARY}"

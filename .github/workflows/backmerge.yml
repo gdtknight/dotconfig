@@ -1,0 +1,63 @@
+name: Back-merge main to dev
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  backmerge:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
+
+      - name: Create back-merge PR if dev is behind main
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_BOT_TOKEN || github.token }}
+        run: |
+          git fetch origin main dev
+
+          if git merge-base --is-ancestor origin/main origin/dev; then
+            echo "'dev' already contains all commits from 'main'; skipping back-merge."
+            exit 0
+          fi
+
+          EXISTING_PR=$(gh pr list --base dev --head main --state open --json url --jq '.[0].url // empty')
+          if [ -n "${EXISTING_PR}" ]; then
+            echo "Back-merge PR already open: ${EXISTING_PR}"
+            echo "Back-merge PR already open: ${EXISTING_PR}" >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+
+          SHORT_SHA=$(git rev-parse --short origin/main)
+
+          cat <<EOF > /tmp/backmerge_pr_body.md
+          ## 목적
+          - \`main\` 최신 커밋(\`${SHORT_SHA}\`)의 릴리스·핫픽스 변경 사항을 \`dev\`로 역머지(Back-merge)하여 브랜치 이력 동기화
+
+          ## 주의 사항
+          - 반드시 **Create a merge commit** 방식으로 머지 (Squash / Rebase 금지: \`main\`이 \`dev\`의 조상으로 기록되어야 다음 \`main\` 머지 시 중복 역머지 PR이 생성되지 않음)
+          - 충돌 발생 시 로컬에서 \`dev\`에 \`origin/main\`을 병합해 해결 후 푸시
+          EOF
+
+          PR_URL=$(gh pr create \
+            --base dev \
+            --head main \
+            --title "chore(release): Back-merge main into dev (${SHORT_SHA})" \
+            --label release \
+            --label ignore-for-release \
+            --body-file /tmp/backmerge_pr_body.md)
+
+          {
+            echo "### Back-merge PR Opened"
+            echo "- **PR**: ${PR_URL}"
+            echo "- Merge using **Create a merge commit** (do not squash)."
+          } >> "${GITHUB_STEP_SUMMARY}"

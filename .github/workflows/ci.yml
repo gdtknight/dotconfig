@@ -5,9 +5,18 @@ on:
     branches:
       - main
       - dev
+      - "release/*"
+      - "hotfix/*"
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - ready_for_review
   push:
     branches:
       - dev
+      - "release/*"
+      - "hotfix/*"
 
 jobs:
   verify:
@@ -22,14 +31,25 @@ jobs:
           HEAD_REF: ${{ github.head_ref }}
         run: |
           case "$HEAD_REF" in
-            dev|release/*|hotfix/*)
+            release/*|hotfix/*)
               echo "Allowed release source branch: $HEAD_REF"
               ;;
             *)
-              echo "ERROR: PRs into 'main' must originate from 'dev', 'release/*', or 'hotfix/*' (got: $HEAD_REF)"
+              echo "ERROR: PRs into 'main' must originate from 'release/*' or 'hotfix/*' (got: $HEAD_REF)"
               exit 1
               ;;
           esac
+
+      - name: Validate GitHub YAML configs
+        run: |
+          ruby -ryaml -e '
+            files = [".github/release.yml", *Dir.glob(".github/workflows/*.yml").sort]
+            files.each do |path|
+              data = YAML.load_file(path)
+              raise "#{path}: root must be a YAML mapping" unless data.is_a?(Hash)
+            end
+            puts "GitHub YAML validation passed (#{files.length} files)"
+          '
 
       - name: Check Bash 3.2+ syntax of install.sh
         run: bash -n install.sh
