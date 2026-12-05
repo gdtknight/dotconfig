@@ -188,7 +188,7 @@ Detailed architecture diagrams, ADR records, and module internals live in the [G
 | **Wiki Home** | Complete technical documentation index | [Wiki Home](https://github.com/gdtknight/dotconfig/wiki) |
 | **Architecture Guide (English)** | C4 context, runtime flows, bottom-up order, symlink table, ADR-01 to ADR-04 | [Wiki: Architecture-EN](https://github.com/gdtknight/dotconfig/wiki/Architecture-EN) · [Local Mirror](./docs/ARCHITECTURE.md) |
 | **아키텍처 가이드 (한국어)** | Korean architecture guide & ADR-01 to ADR-04 | [Wiki: Architecture](https://github.com/gdtknight/dotconfig/wiki/Architecture) · [Local Mirror](./docs/ARCHITECTURE.ko.md) |
-| **Branch Strategy & Release** | Protected `main`, Issue/PR -> `dev`, Release PR + README/Wiki sync | [Branch-Strategy-and-Release](https://github.com/gdtknight/dotconfig/wiki/Branch-Strategy-and-Release) *(Korean)* |
+| **Branch Strategy & Release** | Protected `main`, `dev` → `release/*` → `main` pipeline, Draft Release & auto back-merge | [Branch-Strategy-and-Release](https://github.com/gdtknight/dotconfig/wiki/Branch-Strategy-and-Release) *(Korean)* |
 | **Contributor Guidelines** | SSoT rules, cross-vendor sync & Git workflow | [CLAUDE.md](./CLAUDE.md) · [CLAUDE.ko.md](./CLAUDE.ko.md) |
 
 ---
