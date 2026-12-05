@@ -188,7 +188,7 @@ dotconfig/
 | **Wiki 홈** | 전체 기술 문서 인덱스 | [Wiki Home](https://github.com/gdtknight/dotconfig/wiki) |
 | **아키텍처 가이드 (한국어)** | C4 계층도, 런타임 시퀀스, 계층형 설치 순서, 심볼릭 링크 매핑, ADR-01~04 | [Wiki: Architecture](https://github.com/gdtknight/dotconfig/wiki/Architecture) · [로컬 미러](./docs/ARCHITECTURE.ko.md) |
 | **Architecture Guide (English)** | C4 context, runtime flows, symlink mapping, ADR-01 to ADR-04 | [Wiki: Architecture-EN](https://github.com/gdtknight/dotconfig/wiki/Architecture-EN) · [Local Mirror](./docs/ARCHITECTURE.md) |
-| **브랜치 전략 및 릴리스** | `main` 보호, Issue/PR → `dev` 통합, Release PR + README/Wiki 동기화 | [Branch-Strategy-and-Release](https://github.com/gdtknight/dotconfig/wiki/Branch-Strategy-and-Release) |
+| **브랜치 전략 및 릴리스** | `main` 보호, `dev` → `release/*` → `main` 자동 파이프라인, Draft Release & Back-merge | [Branch-Strategy-and-Release](https://github.com/gdtknight/dotconfig/wiki/Branch-Strategy-and-Release) |
 | **저장소 유지보수 규칙** | SSoT, 3사 에이전트·문서 동기화, Git 워크플로우 규칙 | [CLAUDE.ko.md](./CLAUDE.ko.md) · [CLAUDE.md](./CLAUDE.md) |
 
 ---
