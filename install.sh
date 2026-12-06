@@ -54,6 +54,10 @@ read_prompt() {
   fi
 }
 
+can_prompt_tty() {
+  [ "${NONINTERACTIVE:-0}" != "1" ] && { [ -t 0 ] || [ -c /dev/tty ]; }
+}
+
 # If executed directly from web (outside a valid dotconfig git repo)
 if [ -z "$REPO_DIR" ] || [ ! -d "${REPO_DIR}/.git" ] || [ ! -f "${REPO_DIR}/git/.gitconfig" ]; then
   echo -e "${COLOR_BLUE}================================================================================${COLOR_RESET}"
@@ -93,7 +97,7 @@ if [ -z "$REPO_DIR" ] || [ ! -d "${REPO_DIR}/.git" ] || [ ! -f "${REPO_DIR}/git/
     fi
   fi
 
-  # 3. Ensure git is available (auto-install via apt when root or passwordless sudo on Debian/Ubuntu)
+  # 3. Ensure git is available (auto-install via apt when root or sudo on Debian/Ubuntu)
   if ! command -v git >/dev/null 2>&1; then
     if [ "$IS_LINUX" = true ] && command -v apt-get >/dev/null 2>&1; then
       if [ "$(id -u)" -eq 0 ]; then
@@ -101,6 +105,10 @@ if [ -z "$REPO_DIR" ] || [ ! -d "${REPO_DIR}/.git" ] || [ ! -f "${REPO_DIR}/git/
         DEBIAN_FRONTEND=noninteractive apt-get update -qq
         DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl
       elif command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+        log_info "Installing git and curl via sudo apt-get..."
+        sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
+        sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl
+      elif command -v sudo >/dev/null 2>&1 && [ ! -d "${HOME}/goinfre" ] && id -nG 2>/dev/null | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin' && can_prompt_tty && sudo -v; then
         log_info "Installing git and curl via sudo apt-get..."
         sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq
         sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git curl
@@ -202,8 +210,14 @@ Examples:
 EOF
 }
 
-can_prompt_tty() {
-  [ "${NONINTERACTIVE:-0}" != "1" ] && { [ -t 0 ] || [ -c /dev/tty ]; }
+modules_need_sudo() {
+  local m
+  for m in "${MODULES[@]}"; do
+    case "$m" in
+      all|packages|brew|zsh) return 0 ;;
+    esac
+  done
+  return 1
 }
 
 detect_environment() {
@@ -228,6 +242,11 @@ detect_environment() {
   fi
 
   if [ "$IS_LINUX" = true ]; then
+    local need_sudo=false
+    if modules_need_sudo; then
+      need_sudo=true
+    fi
+
     if [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; then
       IS_WSL=true
     fi
@@ -246,7 +265,7 @@ detect_environment() {
         HAS_SUDO=true
         SUDO_CMD="sudo"
       elif [ "$PRIVILEGE_OVERRIDE" = "apt" ]; then
-        if [ "$DRY_RUN" = true ]; then
+        if [ "$DRY_RUN" = true ] || [ "$need_sudo" = false ]; then
           HAS_SUDO=true
           SUDO_CMD="sudo"
         elif can_prompt_tty && sudo -v; then
@@ -261,7 +280,7 @@ detect_environment() {
         if [ "$DRY_RUN" = true ]; then
           HAS_SUDO=true
           SUDO_CMD="sudo"
-        elif can_prompt_tty && sudo -v; then
+        elif [ "$need_sudo" = true ] && can_prompt_tty && sudo -v; then
           HAS_SUDO=true
           SUDO_CMD="sudo"
         fi
@@ -270,6 +289,8 @@ detect_environment() {
 
     if [ "$HAS_SUDO" = true ] && [ "$IS_DEBIAN_LIKE" = true ]; then
       USE_APT=true
+    elif [ "$PRIVILEGE_OVERRIDE" = "apt" ] && [ "$IS_DEBIAN_LIKE" = false ]; then
+      log_warn "--use-apt requested, but apt-get was not found; falling back to Linuxbrew."
     fi
   fi
 
@@ -434,7 +455,9 @@ link_agents() {
   sync_shared_mcp
 
   # Claude (~/.claude)
-  mkdir -p "${HOME}/.claude" "${HOME}/.claude/skills"
+  if [ "$DRY_RUN" = false ]; then
+    mkdir -p "${HOME}/.claude" "${HOME}/.claude/skills"
+  fi
   link_target "${REPO_DIR}/agents/shared/INSTRUCTIONS.md" "${HOME}/.claude/CLAUDE.md"
   link_target "${REPO_DIR}/agents/claude/settings.json" "${HOME}/.claude/settings.json"
   link_target "${REPO_DIR}/agents/shared/rules" "${HOME}/.claude/rules"
@@ -442,7 +465,9 @@ link_agents() {
   link_target "${REPO_DIR}/agents/shared/hooks" "${HOME}/.claude/hooks"
 
   # Gemini (~/.gemini)
-  mkdir -p "${HOME}/.gemini/config/skills"
+  if [ "$DRY_RUN" = false ]; then
+    mkdir -p "${HOME}/.gemini/config/skills"
+  fi
   link_target "${REPO_DIR}/agents/shared/INSTRUCTIONS.md" "${HOME}/.gemini/GEMINI.md"
   link_target "${REPO_DIR}/agents/shared/rules" "${HOME}/.gemini/config/rules"
   link_target "${REPO_DIR}/agents/shared/agents" "${HOME}/.gemini/agents"
@@ -453,7 +478,9 @@ link_agents() {
   link_target "${REPO_DIR}/agents/gemini/mcp_config.json" "${HOME}/.gemini/config/mcp_config.json"
 
   # Codex (~/.codex)
-  mkdir -p "${HOME}/.codex/skills"
+  if [ "$DRY_RUN" = false ]; then
+    mkdir -p "${HOME}/.codex/skills"
+  fi
   link_target "${REPO_DIR}/agents/shared/INSTRUCTIONS.md" "${HOME}/.codex/AGENTS.md"
   link_target "${REPO_DIR}/agents/codex/config.toml" "${HOME}/.codex/config.toml"
   link_target "${REPO_DIR}/agents/shared/rules" "${HOME}/.codex/rules"
@@ -767,7 +794,9 @@ link_ide() {
   fi
 
   for user_dir in "${target_user_dirs[@]}"; do
-    mkdir -p "$user_dir"
+    if [ "$DRY_RUN" = false ]; then
+      mkdir -p "$user_dir"
+    fi
     link_target "${REPO_DIR}/ide/antigravity-ide/settings.json" "${user_dir}/settings.json"
     link_target "${REPO_DIR}/ide/antigravity-ide/keybindings.json" "${user_dir}/keybindings.json"
   done
@@ -791,13 +820,26 @@ link_ide() {
     for idea_dir in "${jetbrains_base}"/IntelliJIdea*; do
       if [ -d "$idea_dir" ]; then
         log_info "Found IntelliJ installation: $(basename "$idea_dir")"
-        mkdir -p "${idea_dir}/keymaps"
+        if [ "$DRY_RUN" = false ]; then
+          mkdir -p "${idea_dir}/keymaps"
+        fi
         link_target "${REPO_DIR}/ide/intellij/keymaps/macOS.xml" "${idea_dir}/keymaps/macOS.xml"
         link_target "${REPO_DIR}/ide/intellij/idea.vmoptions" "${idea_dir}/idea.vmoptions"
         link_target "${REPO_DIR}/ide/intellij/idea.properties" "${idea_dir}/idea.properties"
       fi
     done
   fi
+}
+
+has_clipboard_tool() {
+  if command -v pbcopy >/dev/null 2>&1; then
+    return 0
+  elif [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
+    return 0
+  elif [ -n "${DISPLAY:-}" ] && { command -v xclip >/dev/null 2>&1 || command -v xsel >/dev/null 2>&1; }; then
+    return 0
+  fi
+  return 1
 }
 
 guide_github_ssh_key() {
@@ -809,16 +851,34 @@ guide_github_ssh_key() {
     return 0
   fi
 
-  local copied=false
+  local clip_tool=""
   if command -v pbcopy >/dev/null 2>&1; then
-    pbcopy < "$pub_key"
-    copied=true
+    if pbcopy < "$pub_key" 2>/dev/null; then
+      clip_tool="pbcopy"
+    fi
+  elif [ -n "${WAYLAND_DISPLAY:-}" ] && command -v wl-copy >/dev/null 2>&1; then
+    if wl-copy < "$pub_key" 2>/dev/null; then
+      clip_tool="wl-copy"
+    fi
+  elif [ -n "${DISPLAY:-}" ] && command -v xclip >/dev/null 2>&1; then
+    if xclip -selection clipboard < "$pub_key" 2>/dev/null; then
+      clip_tool="xclip"
+    fi
+  elif [ -n "${DISPLAY:-}" ] && command -v xsel >/dev/null 2>&1; then
+    if xsel --clipboard --input < "$pub_key" 2>/dev/null; then
+      clip_tool="xsel"
+    fi
+  fi
+
+  local paste_hint="Cmd + V (붙여넣기)"
+  if [ "$IS_LINUX" = true ]; then
+    paste_hint="Ctrl + V (붙여넣기)"
   fi
 
   echo ""
   echo -e "${COLOR_GREEN}================================================================================${COLOR_RESET}"
-  if [ "$copied" = true ]; then
-    echo -e "${COLOR_GREEN}[GitHub SSH Key 등록 안내] ${COLOR_RESET}${COLOR_YELLOW}${user} (${email})${COLOR_RESET} 공개키가 클립보드에 복사되었습니다! (pbcopy)"
+  if [ -n "$clip_tool" ]; then
+    echo -e "${COLOR_GREEN}[GitHub SSH Key 등록 안내] ${COLOR_RESET}${COLOR_YELLOW}${user} (${email})${COLOR_RESET} 공개키가 클립보드에 복사되었습니다! (${clip_tool})"
   else
     echo -e "${COLOR_GREEN}[GitHub SSH Key 등록 안내] ${COLOR_RESET}${COLOR_YELLOW}${user} (${email})${COLOR_RESET}"
     echo -e "공개키 내용: $(cat "$pub_key")"
@@ -828,7 +888,11 @@ guide_github_ssh_key() {
   host_label="$(hostname -s 2>/dev/null || echo "$OS")"
   echo -e "   - Title: ${host_label} (${user})"
   echo -e "   - Key type: Authentication Key (또는 Signing Key)"
-  echo -e "   - Key: Cmd + V (붙여넣기)"
+  if [ -n "$clip_tool" ]; then
+    echo -e "   - Key: ${paste_hint}"
+  else
+    echo -e "   - Key: 위 공개키 내용을 복사해 붙여넣기"
+  fi
   echo -e "${COLOR_GREEN}================================================================================${COLOR_RESET}"
 }
 
@@ -837,7 +901,7 @@ setup_git_accounts() {
 
   local local_env="${HOME}/.config/dotconfig/git-accounts.env"
   local can_prompt=false
-  if [ "${NONINTERACTIVE:-0}" != "1" ] && { [ -t 0 ] || [ -c /dev/tty ]; }; then
+  if can_prompt_tty; then
     can_prompt=true
   fi
 
@@ -873,6 +937,16 @@ setup_git_accounts() {
       log_info "Create ${local_env} or re-run './install.sh git' to configure later."
       return 0
     fi
+    if [ -z "${ACCOUNT1_NAME:-}" ] || [ -z "${ACCOUNT1_EMAIL:-}" ]; then
+      log_warn "계정 1 작성자 이름과 이메일이 모두 필요합니다. Git 계정 설정을 건너뜁니다."
+      return 0
+    fi
+    if [ -n "${ACCOUNT2_USER:-}" ] && { [ -z "${ACCOUNT2_NAME:-}" ] || [ -z "${ACCOUNT2_EMAIL:-}" ]; }; then
+      log_warn "계정 2 작성자 이름 또는 이메일이 비어 있어 단일 계정(${ACCOUNT1_USER})으로 진행합니다."
+      ACCOUNT2_USER=""
+      ACCOUNT2_NAME=""
+      ACCOUNT2_EMAIL=""
+    fi
 
     ACCOUNT2_USER="${ACCOUNT2_USER:-}"
     ACCOUNT2_NAME="${ACCOUNT2_NAME:-}"
@@ -895,9 +969,23 @@ EOF
     fi
   fi
 
+  ACCOUNT1_USER="${ACCOUNT1_USER:-}"
+  ACCOUNT1_NAME="${ACCOUNT1_NAME:-}"
+  ACCOUNT1_EMAIL="${ACCOUNT1_EMAIL:-}"
   ACCOUNT2_USER="${ACCOUNT2_USER:-}"
   ACCOUNT2_NAME="${ACCOUNT2_NAME:-}"
   ACCOUNT2_EMAIL="${ACCOUNT2_EMAIL:-}"
+
+  if [ -z "$ACCOUNT1_USER" ] || [ -z "$ACCOUNT1_NAME" ] || [ -z "$ACCOUNT1_EMAIL" ]; then
+    log_warn "Git account 1 configuration is incomplete (${local_env}); skipping Git account setup."
+    return 0
+  fi
+  if [ -n "$ACCOUNT2_USER" ] && { [ -z "$ACCOUNT2_NAME" ] || [ -z "$ACCOUNT2_EMAIL" ]; }; then
+    log_warn "Git account 2 name/email incomplete; continuing with single account (${ACCOUNT1_USER})."
+    ACCOUNT2_USER=""
+    ACCOUNT2_NAME=""
+    ACCOUNT2_EMAIL=""
+  fi
 
   local ssh_dir="${HOME}/.ssh"
 
@@ -940,13 +1028,17 @@ EOF
       if [ "$DRY_RUN" = true ]; then
         log_dry "Generate ed25519 SSH key: ${k} (${e})"
       else
-        mkdir -p "$ssh_dir"
-        chmod 700 "$ssh_dir"
-        log_info "Generating SSH key for ${u} (${e})..."
-        ssh-keygen -t ed25519 -C "$e" -f "$k" -N "" >/dev/null 2>&1
-        chmod 600 "$k"
-        chmod 644 "${k}.pub"
-        log_ok "Generated SSH key: ${k}"
+        if ! command -v ssh-keygen >/dev/null 2>&1; then
+          log_warn "'ssh-keygen' not found; skipping SSH key generation for ${u}. Install openssh-client and re-run './install.sh git'."
+        else
+          mkdir -p "$ssh_dir"
+          chmod 700 "$ssh_dir"
+          log_info "Generating SSH key for ${u} (${e})..."
+          ssh-keygen -t ed25519 -C "$e" -f "$k" -N "" >/dev/null
+          chmod 600 "$k"
+          chmod 644 "${k}.pub"
+          log_ok "Generated SSH key: ${k}"
+        fi
       fi
     else
       log_ok "SSH key already exists: ${k}"
@@ -1012,7 +1104,7 @@ EOF
   if [ "$DRY_RUN" = false ]; then
     guide_github_ssh_key "$ACCOUNT1_USER" "$ACCOUNT1_EMAIL"
     if [ -n "$ACCOUNT2_USER" ]; then
-      if [ "$can_prompt" = true ]; then
+      if [ "$can_prompt" = true ] && has_clipboard_tool; then
         echo ""
         read_prompt "엔터를 누르면 두 번째 계정 (${ACCOUNT2_USER}) 키를 클립보드에 복사합니다..." _prompt_enter || true
       fi
@@ -1114,6 +1206,7 @@ link_zsh() {
 }
 
 configure_default_zsh() {
+  local target_user="${USER:-$(id -un 2>/dev/null || whoami)}"
   local zsh_bin=""
   zsh_bin="$(command -v zsh 2>/dev/null || true)"
   if [ -z "$zsh_bin" ]; then
@@ -1123,9 +1216,9 @@ configure_default_zsh() {
 
   local current_shell=""
   if [ "$IS_LINUX" = true ] && command -v getent >/dev/null 2>&1; then
-    current_shell="$(getent passwd "$USER" 2>/dev/null | cut -d: -f7 || true)"
+    current_shell="$(getent passwd "$target_user" 2>/dev/null | cut -d: -f7 || true)"
   elif [ "$IS_MAC" = true ] && command -v dscl >/dev/null 2>&1; then
-    current_shell="$(dscl . -read "/Users/$USER" UserShell 2>/dev/null | awk '{print $2}' || true)"
+    current_shell="$(dscl . -read "/Users/$target_user" UserShell 2>/dev/null | awk '{print $2}' || true)"
   fi
   if [ -z "$current_shell" ]; then
     current_shell="${SHELL:-}"
@@ -1138,13 +1231,13 @@ configure_default_zsh() {
 
   if [ "$IS_LINUX" = true ] && [ "$HAS_SUDO" = true ]; then
     if [ "$DRY_RUN" = true ]; then
-      log_dry "Ensure ${zsh_bin} is in /etc/shells and change login shell via chsh -s ${zsh_bin} ${USER}"
+      log_dry "Ensure ${zsh_bin} is in /etc/shells and change login shell via chsh -s ${zsh_bin} ${target_user}"
       return 0
     fi
     if [ -f /etc/shells ] && ! grep -qx "$zsh_bin" /etc/shells 2>/dev/null; then
       printf '%s\n' "$zsh_bin" | run_privileged tee -a /etc/shells >/dev/null
     fi
-    if run_privileged chsh -s "$zsh_bin" "$USER" 2>/dev/null || run_privileged usermod -s "$zsh_bin" "$USER" 2>/dev/null; then
+    if run_privileged chsh -s "$zsh_bin" "$target_user" 2>/dev/null || run_privileged usermod -s "$zsh_bin" "$target_user" 2>/dev/null; then
       SHELL_CHANGED=true
       log_ok "Changed default login shell to: ${zsh_bin}"
     else
@@ -1306,7 +1399,7 @@ select_terminal() {
 
   # 3) Interactive prompt (Method B: prompt when entering link_terminal)
   local can_prompt=false
-  if [ "${NONINTERACTIVE:-0}" != "1" ] && { [ -t 0 ] || [ -c /dev/tty ]; }; then
+  if can_prompt_tty; then
     can_prompt=true
   fi
 
@@ -1457,7 +1550,7 @@ version_ge() {
 install_github_cli_binary() {
   local bin_name="$1"
   local repo="$2"
-  local url_pattern="$3"
+  shift 2
 
   local tag=""
   if ! tag="$(github_latest_tag "$repo")"; then
@@ -1466,24 +1559,40 @@ install_github_cli_binary() {
   fi
 
   local ver="${tag#v}"
-  local url="${url_pattern//__VER__/$ver}"
   local tmp_dir=""
-  tmp_dir="$(mktemp -d /tmp/dotconfig_pkg_XXXXXX)"
+  local url_pattern=""
+  local url=""
+  local installed=false
 
-  log_info "Installing ${bin_name} (${tag}) from ${repo}..."
-  if curl -fsSL "$url" -o "${tmp_dir}/pkg.tar.gz" && tar -xzf "${tmp_dir}/pkg.tar.gz" -C "$tmp_dir"; then
-    local found_bin=""
-    found_bin="$(find "$tmp_dir" -type f -name "$bin_name" | head -n 1 || true)"
-    if [ -n "$found_bin" ]; then
-      run_privileged install -m 0755 "$found_bin" "/usr/local/bin/${bin_name}"
-      log_ok "Installed ${bin_name} (${tag}) at /usr/local/bin/${bin_name}"
+  for url_pattern in "$@"; do
+    url="${url_pattern//__VER__/$ver}"
+    tmp_dir="$(mktemp -d /tmp/dotconfig_pkg_XXXXXX)"
+
+    log_info "Installing ${bin_name} (${tag}) from ${repo}..."
+    if curl -fsSL "$url" -o "${tmp_dir}/pkg.tar.gz" && tar -xzf "${tmp_dir}/pkg.tar.gz" -C "$tmp_dir"; then
+      local found_bin=""
+      found_bin="$(find "$tmp_dir" -type f -name "$bin_name" | head -n 1 || true)"
+      if [ -n "$found_bin" ]; then
+        if run_privileged install -m 0755 "$found_bin" "/usr/local/bin/${bin_name}"; then
+          log_ok "Installed ${bin_name} (${tag}) at /usr/local/bin/${bin_name}"
+          installed=true
+        else
+          log_warn "Failed to install ${bin_name} into /usr/local/bin; continuing."
+        fi
+        rm -rf "$tmp_dir"
+        break
+      else
+        log_warn "Binary '${bin_name}' not found inside archive from ${url}; trying next source if available."
+      fi
     else
-      log_warn "Binary '${bin_name}' not found inside archive from ${url}; skipping."
+      log_warn "Failed to download/extract ${bin_name} from ${url}."
     fi
-  else
-    log_warn "Failed to download/extract ${bin_name} from ${url}; continuing."
+    rm -rf "$tmp_dir"
+  done
+
+  if [ "$installed" = false ]; then
+    log_warn "Could not install ${bin_name} (${tag}); continuing."
   fi
-  rm -rf "$tmp_dir"
 }
 
 install_neovim_release() {
@@ -1503,10 +1612,15 @@ install_neovim_release() {
     local extracted=""
     extracted="$(find "$tmp_dir" -maxdepth 1 -mindepth 1 -type d -name 'nvim-linux*' | head -n 1 || true)"
     if [ -n "$extracted" ] && [ -x "${extracted}/bin/nvim" ]; then
-      run_privileged rm -rf /opt/nvim
-      run_privileged mv "$extracted" /opt/nvim
-      run_privileged ln -sfn /opt/nvim/bin/nvim /usr/local/bin/nvim
-      log_ok "Installed Neovim (${tag}) -> /usr/local/bin/nvim"
+      if run_privileged rm -rf /opt/nvim \
+        && run_privileged mv "$extracted" /opt/nvim \
+        && run_privileged chown -R root:root /opt/nvim \
+        && run_privileged chmod -R a+rX /opt/nvim \
+        && run_privileged ln -sfn /opt/nvim/bin/nvim /usr/local/bin/nvim; then
+        log_ok "Installed Neovim (${tag}) -> /usr/local/bin/nvim"
+      else
+        log_warn "Failed to install Neovim into /opt/nvim; continuing."
+      fi
     else
       log_warn "Extracted Neovim directory invalid; skipping."
     fi
@@ -1530,7 +1644,7 @@ install_ubuntu_apt_packages() {
 
   local apt_pkgs=(
     git zsh tmux ripgrep bat fd-find curl unzip tar xz-utils
-    ca-certificates gnupg locales build-essential python3 python3-venv
+    openssh-client ca-certificates gnupg locales build-essential python3 python3-venv
   )
 
   if [ "$DRY_RUN" = true ]; then
@@ -1557,6 +1671,14 @@ install_ubuntu_apt_packages() {
       log_info "Generating en_US.UTF-8 locale..."
       run_privileged locale-gen en_US.UTF-8 || log_warn "locale-gen en_US.UTF-8 failed; continuing."
     fi
+  fi
+  if command -v update-locale >/dev/null 2>&1; then
+    case "${LANG:-}" in
+      *[Uu][Tt][Ff]-8*|*[Uu][Tt][Ff]8*) ;;
+      *)
+        run_privileged update-locale LANG=en_US.UTF-8 >/dev/null 2>&1 || true
+        ;;
+    esac
   fi
 
   local need_nvim=false
@@ -1608,7 +1730,8 @@ install_ubuntu_apt_packages() {
 
   if [ "$FORCE" = true ] || ! command -v eza >/dev/null 2>&1; then
     install_github_cli_binary "eza" "eza-community/eza" \
-      "https://github.com/eza-community/eza/releases/latest/download/eza_${gnu_arch}-unknown-linux-gnu.tar.gz"
+      "https://github.com/eza-community/eza/releases/download/v__VER__/eza_${gnu_arch}-unknown-linux-musl.tar.gz" \
+      "https://github.com/eza-community/eza/releases/download/v__VER__/eza_${gnu_arch}-unknown-linux-gnu.tar.gz"
   else
     log_ok "eza is already installed"
   fi
