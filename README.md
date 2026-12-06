@@ -23,7 +23,7 @@
 macOS와 `sudo` 없는 Ubuntu 클러스터·컨테이너 환경을 하나의 선언적 저장소로 통합 관리.
 3사 AI 코딩 에이전트 하네스, 단발성 Docker 포매터, 멀티 계정 Git/SSH 격리를 [`install.sh`](./install.sh) 한 곳에서 제어.
 
-* **무권한 크로스 플랫폼 부트스트랩**: macOS Homebrew, Linux `~/.linuxbrew` 자동 설치 및 `~/goinfre` 감지 시 홈 쿼터 격리
+* **권한·환경 적응형 부트스트랩**: macOS Homebrew, Ubuntu `sudo`(`apt` + 최신 CLI, `zsh` 기본 셸 전환), Rootless Linuxbrew(`~/.linuxbrew`, `~/goinfre` 쿼터 격리) 자동 분기
 * **단일 진실 공급원 (SSoT)**: 전역 지침, 전문 서브에이전트 13종, 공용 스킬, MCP, 생명주기 훅을 `agents/shared/`에서 일괄 동기화
 * **호스트 최소화**: 다국어 자동 포매팅을 단발성 Docker 컨테이너(`dotconfig-formatter`)에서 실행해 호스트 의존성 최소화
 * **멱등성 및 안전 백업**: `--dry-run` 시뮬레이션 지원, 충돌 시 덮어쓰지 않고 `~/.dotconfig_backups/backup_YYYYMMDD_HHMMSS/` 백업
@@ -58,8 +58,8 @@ macOS와 `sudo` 없는 Ubuntu 클러스터·컨테이너 환경을 하나의 선
 
 ### 2. 로컬 실행 및 모듈별 적용
 
-* `all` 실행 순서: `packages` → `fonts` → `git(기본)` → `zsh` → `tmux` → `terminal` → `nvim` → `ide` → `agents` → `git(계정 마법사)`
-* 기존 일반 파일 강제 백업·교체 또는 터미널 재선택 시 `-f` / `--force`, 비대화형 터미널 지정 시 `--terminal alacritty|wezterm|none` 옵션 사용
+* `all` 실행 순서: `packages` → `git(기본)` → `zsh` → `tmux` → `nvim` → `agents` → `git(계정)` → GUI 단계(`fonts` → `terminal` → `ide`, Linux Headless 시 자동 생략)
+* `-f` / `--force`(강제 재링크), `--terminal <name>`, `--use-apt` / `--rootless`, `--gui` / `--headless`, `--skip-agents-cli` 옵션 지원
 
 * 전체 변경 예정 내역 시뮬레이션
 
@@ -76,7 +76,7 @@ macOS와 `sudo` 없는 Ubuntu 클러스터·컨테이너 환경을 하나의 선
 <details>
 <summary>모듈별 단독 실행 명령 펼치기 (11개)</summary>
 
-* Homebrew / Rootless Linuxbrew 부트스트랩 및 Brewfile 동기화
+* macOS Homebrew · Ubuntu `sudo`(`apt` + 최신 CLI) / Rootless Linuxbrew 자동 분기 동기화
 
   ```bash
   ./install.sh packages
@@ -176,7 +176,7 @@ dotconfig/
 | 영역 | 핵심 동작 요약 | 상세 Wiki |
 | :--- | :--- | :--- |
 | **AI 3사 하네스 & 훅** | `hook.py` 3사 페이로드 정규화, 파괴적 명령·시크릿 차단, 단발성 Docker 포매터, 서브에이전트 13종·스킬·MCP 동기화 | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) |
-| **멀티 계정 Git · 터미널 · Tmux** | `~/Projects/<account>/` 기준 SSH·서명 격리, 1단계 공용 폰트, `tmux` 독립 모듈, Alacritty/WezTerm 택 1 및 미선택 링크 정리 | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) |
+| **멀티 계정 Git · 터미널 · Tmux** | `~/Projects/<account>/` 단일·멀티 계정 선택 및 SSH·서명 격리, Tmux OSC 52·조건부 배터리 표시, Linux Headless 우선 + GUI 후행 처리 | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) |
 | **실전 트러블슈팅 자동 보정** | Docker v29+ `i.Action` 패치, WhichKey 채팅 가드, `~/goinfre` 쿼터 격리, SSH `EDITOR`, Obsidian `no-vault` 폴백 | [Troubleshooting](https://github.com/gdtknight/dotconfig/wiki/Troubleshooting) |
 
 ---
