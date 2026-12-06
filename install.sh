@@ -896,6 +896,19 @@ guide_github_ssh_key() {
   echo -e "${COLOR_GREEN}================================================================================${COLOR_RESET}"
 }
 
+is_valid_git_username() {
+  local val="$1"
+  [ -n "$val" ] || return 1
+  case "$val" in
+    *..*|*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) return 1 ;;
+  esac
+  return 0
+}
+
+format_sh_single_quoted() {
+  printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
 setup_git_accounts() {
   log_info "Configuring Multi-account Git workspaces and SSH keys..."
 
@@ -937,11 +950,20 @@ setup_git_accounts() {
       log_info "Create ${local_env} or re-run './install.sh git' to configure later."
       return 0
     fi
+    if ! is_valid_git_username "$ACCOUNT1_USER"; then
+      log_warn "유효하지 않은 계정 1 Username '${ACCOUNT1_USER}'입니다 (영문/숫자 시작, 영문/숫자/._-만 허용). Git 계정 설정을 건너뜁니다."
+      return 0
+    fi
     if [ -z "${ACCOUNT1_NAME:-}" ] || [ -z "${ACCOUNT1_EMAIL:-}" ]; then
       log_warn "계정 1 작성자 이름과 이메일이 모두 필요합니다. Git 계정 설정을 건너뜁니다."
       return 0
     fi
-    if [ -n "${ACCOUNT2_USER:-}" ] && { [ -z "${ACCOUNT2_NAME:-}" ] || [ -z "${ACCOUNT2_EMAIL:-}" ]; }; then
+    if [ -n "${ACCOUNT2_USER:-}" ] && ! is_valid_git_username "$ACCOUNT2_USER"; then
+      log_warn "유효하지 않은 계정 2 Username '${ACCOUNT2_USER}'입니다. 단일 계정(${ACCOUNT1_USER})으로 진행합니다."
+      ACCOUNT2_USER=""
+      ACCOUNT2_NAME=""
+      ACCOUNT2_EMAIL=""
+    elif [ -n "${ACCOUNT2_USER:-}" ] && { [ -z "${ACCOUNT2_NAME:-}" ] || [ -z "${ACCOUNT2_EMAIL:-}" ]; }; then
       log_warn "계정 2 작성자 이름 또는 이메일이 비어 있어 단일 계정(${ACCOUNT1_USER})으로 진행합니다."
       ACCOUNT2_USER=""
       ACCOUNT2_NAME=""
@@ -956,15 +978,16 @@ setup_git_accounts() {
       log_dry "Initialize git accounts config at: ${local_env}"
     else
       mkdir -p "$(dirname "$local_env")"
-      cat > "$local_env" << EOF
-ACCOUNT1_USER="${ACCOUNT1_USER}"
-ACCOUNT1_NAME="${ACCOUNT1_NAME}"
-ACCOUNT1_EMAIL="${ACCOUNT1_EMAIL}"
-
-ACCOUNT2_USER="${ACCOUNT2_USER}"
-ACCOUNT2_NAME="${ACCOUNT2_NAME}"
-ACCOUNT2_EMAIL="${ACCOUNT2_EMAIL}"
-EOF
+      {
+        printf 'ACCOUNT1_USER=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_USER")"
+        printf 'ACCOUNT1_NAME=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_NAME")"
+        printf 'ACCOUNT1_EMAIL=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_EMAIL")"
+        printf '\n'
+        printf 'ACCOUNT2_USER=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_USER")"
+        printf 'ACCOUNT2_NAME=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_NAME")"
+        printf 'ACCOUNT2_EMAIL=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_EMAIL")"
+      } > "$local_env"
+      chmod 600 "$local_env"
       log_ok "Saved git accounts config to: ${local_env}"
     fi
   fi
@@ -980,7 +1003,16 @@ EOF
     log_warn "Git account 1 configuration is incomplete (${local_env}); skipping Git account setup."
     return 0
   fi
-  if [ -n "$ACCOUNT2_USER" ] && { [ -z "$ACCOUNT2_NAME" ] || [ -z "$ACCOUNT2_EMAIL" ]; }; then
+  if ! is_valid_git_username "$ACCOUNT1_USER"; then
+    log_warn "Invalid Git account 1 username '${ACCOUNT1_USER}' (${local_env}); skipping Git account setup."
+    return 0
+  fi
+  if [ -n "$ACCOUNT2_USER" ] && ! is_valid_git_username "$ACCOUNT2_USER"; then
+    log_warn "Invalid Git account 2 username '${ACCOUNT2_USER}' (${local_env}); continuing with single account (${ACCOUNT1_USER})."
+    ACCOUNT2_USER=""
+    ACCOUNT2_NAME=""
+    ACCOUNT2_EMAIL=""
+  elif [ -n "$ACCOUNT2_USER" ] && { [ -z "$ACCOUNT2_NAME" ] || [ -z "$ACCOUNT2_EMAIL" ]; }; then
     log_warn "Git account 2 name/email incomplete; continuing with single account (${ACCOUNT1_USER})."
     ACCOUNT2_USER=""
     ACCOUNT2_NAME=""
@@ -1054,7 +1086,7 @@ EOF
 	email = ${e}
 	signingkey = ${k}.pub
 [core]
-	sshCommand = ssh -i ${k} -F /dev/null
+	sshCommand = ssh -i "${k}" -F /dev/null
 EOF
       log_ok "Configured: ${cfg}"
     fi
@@ -1518,6 +1550,15 @@ run_apt_noninteractive() {
   fi
 }
 
+is_valid_release_tag() {
+  local val="$1"
+  [ -n "$val" ] || return 1
+  case "$val" in
+    .|..|*..*|*[!A-Za-z0-9._-]*|[!A-Za-z0-9]*) return 1 ;;
+  esac
+  return 0
+}
+
 github_latest_tag() {
   local repo="$1"
   local final_url=""
@@ -1525,7 +1566,12 @@ github_latest_tag() {
   if [ -z "$final_url" ] || [ "$final_url" = "https://github.com/${repo}/releases/latest" ]; then
     return 1
   fi
-  echo "${final_url##*/}"
+  local tag="${final_url##*/}"
+  tag="${tag%%[?#]*}"
+  if ! is_valid_release_tag "$tag"; then
+    return 1
+  fi
+  echo "$tag"
 }
 
 version_ge() {
@@ -1566,7 +1612,7 @@ install_github_cli_binary() {
 
   for url_pattern in "$@"; do
     url="${url_pattern//__VER__/$ver}"
-    tmp_dir="$(mktemp -d /tmp/dotconfig_pkg_XXXXXX)"
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/dotconfig_pkg_XXXXXX")"
 
     log_info "Installing ${bin_name} (${tag}) from ${repo}..."
     if curl -fsSL "$url" -o "${tmp_dir}/pkg.tar.gz" && tar -xzf "${tmp_dir}/pkg.tar.gz" -C "$tmp_dir"; then
@@ -1605,21 +1651,36 @@ install_neovim_release() {
 
   local url="https://github.com/neovim/neovim/releases/download/${tag}/nvim-linux-${nvim_arch}.tar.gz"
   local tmp_dir=""
-  tmp_dir="$(mktemp -d /tmp/dotconfig_nvim_XXXXXX)"
+  tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/dotconfig_nvim_XXXXXX")"
 
   log_info "Installing Neovim (${tag}, ${nvim_arch}) into /opt/nvim..."
   if curl -fsSL "$url" -o "${tmp_dir}/nvim.tar.gz" && tar -xzf "${tmp_dir}/nvim.tar.gz" -C "$tmp_dir"; then
     local extracted=""
     extracted="$(find "$tmp_dir" -maxdepth 1 -mindepth 1 -type d -name 'nvim-linux*' | head -n 1 || true)"
     if [ -n "$extracted" ] && [ -x "${extracted}/bin/nvim" ]; then
-      if run_privileged rm -rf /opt/nvim \
-        && run_privileged mv "$extracted" /opt/nvim \
-        && run_privileged chown -R root:root /opt/nvim \
-        && run_privileged chmod -R a+rX /opt/nvim \
-        && run_privileged ln -sfn /opt/nvim/bin/nvim /usr/local/bin/nvim; then
-        log_ok "Installed Neovim (${tag}) -> /usr/local/bin/nvim"
+      local stage_dir="/opt/nvim.new"
+      local backup_dir="/opt/nvim.old"
+      if run_privileged rm -rf "$stage_dir" "$backup_dir" \
+        && run_privileged mv "$extracted" "$stage_dir" \
+        && run_privileged chown -R root:root "$stage_dir" \
+        && run_privileged chmod -R a+rX "$stage_dir"; then
+        if [ -e /opt/nvim ]; then
+          run_privileged mv /opt/nvim "$backup_dir"
+        fi
+        if run_privileged mv "$stage_dir" /opt/nvim \
+          && run_privileged ln -sfn /opt/nvim/bin/nvim /usr/local/bin/nvim; then
+          run_privileged rm -rf "$backup_dir"
+          log_ok "Installed Neovim (${tag}) -> /usr/local/bin/nvim"
+        else
+          if [ ! -e /opt/nvim ] && [ -e "$backup_dir" ]; then
+            run_privileged mv "$backup_dir" /opt/nvim || true
+          fi
+          run_privileged rm -rf "$stage_dir" || true
+          log_warn "Failed to finalize Neovim swap in /opt/nvim; previous version preserved if present."
+        fi
       else
-        log_warn "Failed to install Neovim into /opt/nvim; continuing."
+        run_privileged rm -rf "$stage_dir" || true
+        log_warn "Failed to stage Neovim into ${stage_dir}; continuing."
       fi
     else
       log_warn "Extracted Neovim directory invalid; skipping."
