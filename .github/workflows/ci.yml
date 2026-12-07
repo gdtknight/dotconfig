@@ -54,6 +54,11 @@ jobs:
       - name: Check Bash 3.2+ syntax of install.sh
         run: bash -n install.sh
 
+      - name: Run installer unit tests
+        run: |
+          bash -n tests/test_install.sh
+          bash tests/test_install.sh
+
       - name: Compile Python scripts
         run: python3 -m py_compile agents/shared/hooks/hook.py agents/shared/sync_mcp.py
 
