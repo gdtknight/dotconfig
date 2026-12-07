@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -93,6 +94,70 @@ class LlmWikiTests(unittest.TestCase):
             bad_ok, bad_errs = excalidraw_gen.validate_file(str(bad_path))
             self.assertFalse(bad_ok)
             self.assertTrue(bad_errs)
+
+    def test_excalidraw_yaml_escaping_and_cyclic_graph(self):
+        spec = {
+            "id": 'arch: "core"',
+            "title": "Cycle Test",
+            "tags": ["a:b", "c#d"],
+            "sources": ['wiki/"quoted".md'],
+            "nodes": [
+                {"id": "a", "label": "Node A"},
+                {"id": "b", "label": "Node B"},
+            ],
+            "edges": [
+                {"from": "a", "to": "b"},
+                {"from": "b", "to": "a"},
+            ],
+        }
+        ranks = excalidraw_gen._assign_layers(spec["nodes"], spec["edges"])
+        self.assertNotEqual(ranks["a"], ranks["b"])
+
+        scene, text_elements, element_links = excalidraw_gen.build_scene(spec)
+        md_text = excalidraw_gen.render_obsidian_md(spec, scene, text_elements, element_links)
+        self.assertIn('id: "arch: \\"core\\""', md_text)
+        self.assertIn('  - "a:b"', md_text)
+        self.assertIn('  - "c#d"', md_text)
+        self.assertIn('  - "wiki/\\"quoted\\".md"', md_text)
+
+        script = SCRIPTS_DIR / "excalidraw_gen.py"
+        res = subprocess.run(
+            [sys.executable, str(script), "generate", "--format", "excalidraw"],
+            input=json.dumps(spec),
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        out_scene = json.loads(res.stdout)
+        self.assertEqual(excalidraw_gen._validate_scene(out_scene), [])
+
+        bad_res = subprocess.run(
+            [sys.executable, str(script), "generate", "--format", "excalidraw"],
+            input=json.dumps({"nodes": [], "edges": []}),
+            text=True,
+            capture_output=True,
+            timeout=5,
+        )
+        self.assertEqual(bad_res.returncode, 1)
+
+    def test_wiki_lint_duplicate_filenames_and_eof_frontmatter(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            wiki_tool.cmd_init(tmpdir, name="Test", domain="Test", force=False, include_templates=False)
+            root = Path(tmpdir)
+            fm_only = "---\nid: dup\ntype: entity\ntags: [x]\nupdated: 2026-12-07\n---"
+            (root / "wiki" / "entities" / "dup.md").write_text(fm_only, encoding="utf-8")
+            (root / "wiki" / "concepts" / "dup.md").write_text(
+                "---\nid: dup2\ntype: concept\ntags: [x]\nupdated: 2026-12-07\n---\n[[overview]]\n",
+                encoding="utf-8",
+            )
+            self.assertEqual(wiki_tool._strip_ignored_blocks(fm_only, False), "")
+
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                wiki_tool.cmd_lint(tmpdir)
+            out = buf.getvalue()
+            self.assertIn("Ambiguous wikilink key 'dup'", out)
 
 
 if __name__ == "__main__":

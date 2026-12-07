@@ -44,6 +44,50 @@ def _validate_str_dict(raw: object, field: str, server: str) -> dict[str, str]:
     return out
 
 
+def _validate_url_server(name: str, cfg: dict, disabled: bool) -> dict:
+    url = cfg["url"]
+    if not isinstance(url, str) or not url.strip():
+        raise ValueError(f"MCP server '{name}' field 'url' must be non-empty")
+    transport = cfg.get("type") or "http"
+    if transport not in ("http", "sse"):
+        raise ValueError(
+            f"MCP server '{name}' has unsupported URL transport '{transport}'"
+        )
+    headers = _validate_str_dict(cfg.get("headers"), "headers", name)
+    entry: dict = {"type": transport, "url": url, "disabled": disabled}
+    if headers:
+        entry["headers"] = headers
+    return entry
+
+
+def _validate_stdio_server(name: str, cfg: dict, disabled: bool) -> dict:
+    command = cfg["command"]
+    if not isinstance(command, str) or not command.strip():
+        raise ValueError(
+            f"MCP server '{name}' field 'command' must be non-empty"
+        )
+    args = cfg.get("args", [])
+    if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
+        raise ValueError(
+            f"MCP server '{name}' field 'args' must be a list of strings"
+        )
+    transport = cfg.get("type") or "stdio"
+    if transport != "stdio":
+        raise ValueError(
+            f"MCP server '{name}' with 'command' must use 'stdio' transport"
+        )
+    env = _validate_str_dict(cfg.get("env"), "env", name)
+    entry: dict = {
+        "type": "stdio",
+        "command": command,
+        "args": args,
+        "disabled": disabled,
+    }
+    if env:
+        entry["env"] = env
+    return entry
+
+
 def validate_servers(payload: object) -> dict[str, dict]:
     """Validate canonical mcpServers payload and normalize transport fields."""
     if not isinstance(payload, dict) or not isinstance(payload.get("mcpServers"), dict):
@@ -60,50 +104,14 @@ def validate_servers(payload: object) -> dict[str, dict]:
         if not isinstance(disabled, bool):
             raise ValueError(f"MCP server '{name}' field 'disabled' must be boolean")
 
-        url = cfg.get("url")
-        command = cfg.get("command")
-        transport = cfg.get("type")
-
-        if url is not None and command is not None:
+        has_url = cfg.get("url") is not None
+        has_cmd = cfg.get("command") is not None
+        if has_url and has_cmd:
             raise ValueError(f"MCP server '{name}' cannot set both 'url' and 'command'")
-        if url is not None:
-            if not isinstance(url, str) or not url.strip():
-                raise ValueError(f"MCP server '{name}' field 'url' must be non-empty")
-            transport = transport or "http"
-            if transport not in ("http", "sse"):
-                raise ValueError(
-                    f"MCP server '{name}' has unsupported URL transport '{transport}'"
-                )
-            headers = _validate_str_dict(cfg.get("headers"), "headers", name)
-            entry: dict = {"type": transport, "url": url, "disabled": disabled}
-            if headers:
-                entry["headers"] = headers
-            normalized[name] = entry
-        elif command is not None:
-            if not isinstance(command, str) or not command.strip():
-                raise ValueError(
-                    f"MCP server '{name}' field 'command' must be non-empty"
-                )
-            args = cfg.get("args", [])
-            if not isinstance(args, list) or not all(isinstance(a, str) for a in args):
-                raise ValueError(
-                    f"MCP server '{name}' field 'args' must be a list of strings"
-                )
-            transport = transport or "stdio"
-            if transport != "stdio":
-                raise ValueError(
-                    f"MCP server '{name}' with 'command' must use 'stdio' transport"
-                )
-            env = _validate_str_dict(cfg.get("env"), "env", name)
-            entry = {
-                "type": "stdio",
-                "command": command,
-                "args": args,
-                "disabled": disabled,
-            }
-            if env:
-                entry["env"] = env
-            normalized[name] = entry
+        if has_url:
+            normalized[name] = _validate_url_server(name, cfg, disabled)
+        elif has_cmd:
+            normalized[name] = _validate_stdio_server(name, cfg, disabled)
         else:
             raise ValueError(
                 f"MCP server '{name}' must define either 'url' or 'command'"
