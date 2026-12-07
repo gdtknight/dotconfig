@@ -215,6 +215,7 @@ EOF
 }
 
 modules_need_sudo() {
+  [ ${#MODULES[@]} -gt 0 ] || return 1
   local m
   for m in "${MODULES[@]}"; do
     case "$m" in
@@ -668,6 +669,13 @@ setup_goinfre_symlink() {
       tar -C "$home_dest" -cf - . | tar -C "$goinfre_dir" -xf -
       rm -rf "$home_dest"
     fi
+  elif [ -e "$home_dest" ] && [ ! -L "$home_dest" ]; then
+    local rel_to_home="${home_dest#$HOME/}"
+    local backup_target="${BACKUP_DIR}/${rel_to_home}"
+    mkdir -p "$(dirname "$backup_target")"
+    mv "$home_dest" "$backup_target"
+    log_backup "Backed up regular file before goinfre link: ${home_dest} -> ${backup_target}"
+    mkdir -p "$goinfre_dir"
   elif [ -L "$home_dest" ]; then
     rm -f "$home_dest"
     mkdir -p "$goinfre_dir"
@@ -717,10 +725,11 @@ install_antigravity_extensions() {
       log_dry "Install ${ide_bin} extension: $ext_clean"
     else
       log_info "Installing ${ide_bin} extension: $ext_clean..."
-      if ! "$ide_bin" --install-extension "$ext_clean" --force >/dev/null 2>&1; then
+      if "$ide_bin" --install-extension "$ext_clean" --force >/dev/null 2>&1; then
+        log_ok "Installed extension: $ext_clean"
+      else
         log_warn "Failed to install extension: $ext_clean"
       fi
-      log_ok "Installed extension: $ext_clean"
     fi
   done < "$ext_file"
 
@@ -735,11 +744,17 @@ patch_antigravity_dev_containers() {
     if grep -q '"start"===(i.status||i.Status)' "$cli_target" 2>/dev/null; then
       if [ "$DRY_RUN" = true ]; then
         log_dry "Patch Antigravity Dev Containers CLI for Docker v29+ Action compatibility"
-      else
+      elif [ -w "$cli_target" ]; then
         log_info "Patching Antigravity Dev Containers CLI for Docker v29+ Action compatibility..."
-        sed -i.bak 's/"start"===(i.status||i.Status)/"start"===(i.status||i.Status||i.Action)/g' "$cli_target"
-        rm -f "${cli_target}.bak"
-        log_ok "Successfully patched Antigravity Dev Containers CLI."
+        if sed -i.bak 's/"start"===(i.status||i.Status)/"start"===(i.status||i.Status||i.Action)/g' "$cli_target"; then
+          rm -f "${cli_target}.bak"
+          log_ok "Successfully patched Antigravity Dev Containers CLI."
+        else
+          rm -f "${cli_target}.bak"
+          log_warn "Failed to patch Antigravity Dev Containers CLI; continuing."
+        fi
+      else
+        log_warn "No write permission for Antigravity Dev Containers CLI (${cli_target}); skipping patch."
       fi
     else
       log_ok "Antigravity Dev Containers CLI already patched for Docker v29+."
@@ -804,6 +819,7 @@ link_ide() {
     fi
   fi
 
+  local user_dir
   for user_dir in "${target_user_dirs[@]}"; do
     if [ "$DRY_RUN" = false ]; then
       mkdir -p "$user_dir"
@@ -828,6 +844,7 @@ link_ide() {
 
   if [ -d "$jetbrains_base" ]; then
     # Find all IntelliJ IDEA installations
+    local idea_dir
     for idea_dir in "${jetbrains_base}"/IntelliJIdea*; do
       if [ -d "$idea_dir" ]; then
         log_info "Found IntelliJ installation: $(basename "$idea_dir")"
@@ -918,6 +935,96 @@ format_sh_single_quoted() {
   printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
 }
 
+has_control_chars() {
+  local val="$1"
+  local stripped=""
+  stripped="$(printf '%sX' "$val" | tr -d '\000-\037\177')"
+  [ "$stripped" != "${val}X" ]
+}
+
+parse_sh_env_value() {
+  local raw="$1"
+  raw="${raw#"${raw%%[![:space:]]*}"}"
+  raw="${raw%"${raw##*[![:space:]]}"}"
+
+  local sq="'"
+  local bslash='\'
+  local esc_sq="${sq}${bslash}${sq}${sq}"
+
+  case "$raw" in
+    "'"*"'")
+      raw="${raw#\'}"
+      raw="${raw%\'}"
+      local out=""
+      local head=""
+      local prev=""
+      while [ -n "$raw" ] && [ "$raw" != "$prev" ]; do
+        prev="$raw"
+        case "$raw" in
+          *"$esc_sq"*)
+            head=${raw%%"$esc_sq"*}
+            out="${out}${head}${sq}"
+            raw=${raw#*"$esc_sq"}
+            ;;
+          *)
+            out="${out}${raw}"
+            break
+            ;;
+        esac
+      done
+      printf '%s' "$out"
+      ;;
+    '"'*'"')
+      raw="${raw#\"}"
+      raw="${raw%\"}"
+      printf '%s' "$raw"
+      ;;
+    *)
+      printf '%s' "$raw"
+      ;;
+  esac
+}
+
+load_git_accounts_env() {
+  local env_file="$1"
+  local line=""
+  local key=""
+  local raw_val=""
+  local parsed_val=""
+
+  ACCOUNT1_USER=""
+  ACCOUNT1_NAME=""
+  ACCOUNT1_EMAIL=""
+  ACCOUNT2_USER=""
+  ACCOUNT2_NAME=""
+  ACCOUNT2_EMAIL=""
+
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -z "$line" ] && continue
+    case "$line" in
+      \#*) continue ;;
+      *=*) ;;
+      *) continue ;;
+    esac
+
+    key="${line%%=*}"
+    key="${key%"${key##*[![:space:]]}"}"
+    raw_val="${line#*=}"
+    parsed_val="$(parse_sh_env_value "$raw_val")"
+
+    case "$key" in
+      ACCOUNT1_USER)  ACCOUNT1_USER="$parsed_val" ;;
+      ACCOUNT1_NAME)  ACCOUNT1_NAME="$parsed_val" ;;
+      ACCOUNT1_EMAIL) ACCOUNT1_EMAIL="$parsed_val" ;;
+      ACCOUNT2_USER)  ACCOUNT2_USER="$parsed_val" ;;
+      ACCOUNT2_NAME)  ACCOUNT2_NAME="$parsed_val" ;;
+      ACCOUNT2_EMAIL) ACCOUNT2_EMAIL="$parsed_val" ;;
+    esac
+  done < "$env_file"
+}
+
 prompt_git_accounts() {
   echo ""
   echo -e "${COLOR_BLUE}============================================================${COLOR_RESET}"
@@ -963,14 +1070,18 @@ validate_git_accounts() {
     log_warn "Git account 1 name/email incomplete (${local_env}); skipping Git account setup."
     return 1
   fi
+  if has_control_chars "$ACCOUNT1_NAME" || has_control_chars "$ACCOUNT1_EMAIL"; then
+    log_warn "Invalid control characters in Git account 1 name/email (${local_env}); skipping Git account setup."
+    return 1
+  fi
 
   if [ -n "$ACCOUNT2_USER" ] && ! is_valid_git_username "$ACCOUNT2_USER"; then
     log_warn "Invalid Git account 2 username '${ACCOUNT2_USER}' (${local_env}); continuing with single account (${ACCOUNT1_USER})."
     ACCOUNT2_USER=""
     ACCOUNT2_NAME=""
     ACCOUNT2_EMAIL=""
-  elif [ -n "$ACCOUNT2_USER" ] && { [ -z "$ACCOUNT2_NAME" ] || [ -z "$ACCOUNT2_EMAIL" ]; }; then
-    log_warn "Git account 2 name/email incomplete; continuing with single account (${ACCOUNT1_USER})."
+  elif [ -n "$ACCOUNT2_USER" ] && { [ -z "$ACCOUNT2_NAME" ] || [ -z "$ACCOUNT2_EMAIL" ] || has_control_chars "$ACCOUNT2_NAME" || has_control_chars "$ACCOUNT2_EMAIL"; }; then
+    log_warn "Git account 2 name/email incomplete or invalid; continuing with single account (${ACCOUNT1_USER})."
     ACCOUNT2_USER=""
     ACCOUNT2_NAME=""
     ACCOUNT2_EMAIL=""
@@ -987,15 +1098,18 @@ save_git_accounts_env() {
   fi
 
   mkdir -p "$(dirname "$local_env")"
-  {
-    printf 'ACCOUNT1_USER=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_USER")"
-    printf 'ACCOUNT1_NAME=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_NAME")"
-    printf 'ACCOUNT1_EMAIL=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_EMAIL")"
-    printf '\n'
-    printf 'ACCOUNT2_USER=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_USER")"
-    printf 'ACCOUNT2_NAME=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_NAME")"
-    printf 'ACCOUNT2_EMAIL=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_EMAIL")"
-  } > "$local_env"
+  (
+    umask 077
+    {
+      printf 'ACCOUNT1_USER=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_USER")"
+      printf 'ACCOUNT1_NAME=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_NAME")"
+      printf 'ACCOUNT1_EMAIL=%s\n' "$(format_sh_single_quoted "$ACCOUNT1_EMAIL")"
+      printf '\n'
+      printf 'ACCOUNT2_USER=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_USER")"
+      printf 'ACCOUNT2_NAME=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_NAME")"
+      printf 'ACCOUNT2_EMAIL=%s\n' "$(format_sh_single_quoted "$ACCOUNT2_EMAIL")"
+    } > "$local_env"
+  )
   chmod 600 "$local_env"
   log_ok "Saved git accounts config to: ${local_env}"
 }
@@ -1042,14 +1156,11 @@ provision_git_account() {
   if [ "$DRY_RUN" = true ]; then
     log_dry "Create git config ${cfg} (user=${n}, email=${e})"
   else
-    cat > "$cfg" << EOF
-[user]
-	name = ${n}
-	email = ${e}
-	signingkey = ${k}.pub
-[core]
-	sshCommand = ssh -i "${k}" -F /dev/null
-EOF
+    : > "$cfg"
+    git config --file "$cfg" user.name "$n"
+    git config --file "$cfg" user.email "$e"
+    git config --file "$cfg" user.signingkey "${k}.pub"
+    git config --file "$cfg" core.sshCommand "ssh -i \"${k}\" -F /dev/null"
     log_ok "Configured: ${cfg}"
   fi
 }
@@ -1067,31 +1178,19 @@ write_local_gitconfig() {
     return 0
   fi
 
-  cat > "$local_gitconfig" << EOF
+  cat > "$local_gitconfig" << 'EOF'
 # Auto-generated by dotconfig install.sh (Never committed)
 # Default fallback user (signingkey keeps commit.gpgsign working outside account dirs;
 # sshCommand stays scoped to ~/.gitconfig-<user> so custom ~/.ssh/config hosts are preserved)
-[user]
-	name = ${ACCOUNT1_NAME}
-	email = ${ACCOUNT1_EMAIL}
-	signingkey = ${ssh_dir}/id_ed25519_${ACCOUNT1_USER}.pub
-
-# Multi-account directory includes
-[includeIf "gitdir:~/.dotconfig/"]
-	path = ~/.gitconfig-${ACCOUNT1_USER}
-
-[includeIf "gitdir:~/Projects/${ACCOUNT1_USER}/"]
-	path = ~/.gitconfig-${ACCOUNT1_USER}
-
-[includeIf "gitdir:~/dev/"]
-	path = ~/.gitconfig-${ACCOUNT1_USER}
 EOF
+  git config --file "$local_gitconfig" user.name "$ACCOUNT1_NAME"
+  git config --file "$local_gitconfig" user.email "$ACCOUNT1_EMAIL"
+  git config --file "$local_gitconfig" user.signingkey "${ssh_dir}/id_ed25519_${ACCOUNT1_USER}.pub"
+  git config --file "$local_gitconfig" "includeIf.gitdir:~/.dotconfig/.path" "~/.gitconfig-${ACCOUNT1_USER}"
+  git config --file "$local_gitconfig" "includeIf.gitdir:~/Projects/${ACCOUNT1_USER}/.path" "~/.gitconfig-${ACCOUNT1_USER}"
+  git config --file "$local_gitconfig" "includeIf.gitdir:~/dev/.path" "~/.gitconfig-${ACCOUNT1_USER}"
   if [ -n "$ACCOUNT2_USER" ]; then
-    cat >> "$local_gitconfig" << EOF
-
-[includeIf "gitdir:~/Projects/${ACCOUNT2_USER}/"]
-	path = ~/.gitconfig-${ACCOUNT2_USER}
-EOF
+    git config --file "$local_gitconfig" "includeIf.gitdir:~/Projects/${ACCOUNT2_USER}/.path" "~/.gitconfig-${ACCOUNT2_USER}"
   fi
   log_ok "Configured: ${local_gitconfig}"
 }
@@ -1107,8 +1206,7 @@ setup_git_accounts() {
 
   local should_save_env=false
   if [ -f "$local_env" ]; then
-    # shellcheck disable=SC1090
-    . "$local_env"
+    load_git_accounts_env "$local_env"
   else
     should_save_env=true
     if [ "$can_prompt" = true ]; then
@@ -1312,11 +1410,17 @@ install_nerd_font() {
     log_ok "Installed Nerd Font (${font_name})"
   else
     log_info "Downloading Nerd Font (${font_name}) to ${font_dir}..."
-    local tmp_zip
-    tmp_zip="$(mktemp /tmp/nerdfont_XXXXXX.zip)"
-    curl -fsSL "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/${zip_name}.zip" -o "$tmp_zip"
-    unzip -qo "$tmp_zip" -d "$font_dir"
-    rm -f "$tmp_zip"
+    local tmp_dir=""
+    local tmp_zip=""
+    tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/dotconfig_font_XXXXXX")"
+    tmp_zip="${tmp_dir}/${zip_name}.zip"
+    if ! curl -fsSL "https://github.com/ryanoasis/nerd-fonts/releases/latest/download/${zip_name}.zip" -o "$tmp_zip" \
+      || ! unzip -qo "$tmp_zip" -d "$font_dir"; then
+      rm -rf "$tmp_dir"
+      log_warn "Failed to download or extract Nerd Font (${font_name}); continuing."
+      return 1
+    fi
+    rm -rf "$tmp_dir"
     if [ "$IS_LINUX" = true ] && command -v fc-cache >/dev/null 2>&1; then
       fc-cache -f "$font_dir"
     fi
@@ -1332,7 +1436,7 @@ install_fonts() {
   # Ensure macOS CoreText registers user fonts and strips quarantine attributes
   if [ "$IS_MAC" = true ] && [ "$DRY_RUN" = false ] && [ -d "${HOME}/Library/Fonts" ]; then
     xattr -dr com.apple.quarantine "${HOME}/Library/Fonts" 2>/dev/null || true
-    if command -v python3 >/dev/null 2>&1 || command -v swift >/dev/null 2>&1; then
+    if command -v swift >/dev/null 2>&1; then
       swift -e '
 import CoreText
 import Foundation
@@ -1372,8 +1476,11 @@ link_tmux() {
       log_dry "Install Tmux plugins via: ${tpm_dir}/bin/install_plugins"
     elif command -v tmux >/dev/null 2>&1 || [ -x "${HOME}/.linuxbrew/bin/tmux" ] || [ -x "${HOME}/goinfre/.linuxbrew/bin/tmux" ] || [ -x "/opt/homebrew/bin/tmux" ]; then
       log_info "Installing Tmux plugins via TPM..."
-      PATH="${HOME}/.linuxbrew/bin:${HOME}/goinfre/.linuxbrew/bin:/opt/homebrew/bin:/usr/local/bin:${PATH}" "${tpm_dir}/bin/install_plugins" || log_warn "Some Tmux plugins failed to install."
-      log_ok "Tmux plugins synchronized."
+      if PATH="${HOME}/.linuxbrew/bin:${HOME}/goinfre/.linuxbrew/bin:/opt/homebrew/bin:/usr/local/bin:${PATH}" "${tpm_dir}/bin/install_plugins"; then
+        log_ok "Tmux plugins synchronized."
+      else
+        log_warn "Some Tmux plugins failed to install."
+      fi
     fi
   fi
 }
@@ -1670,19 +1777,20 @@ verify_github_release_archive() {
     expected="$(extract_sha256_from_github_api "$repo" "$tag" "$asset_name" || true)"
   fi
 
+  local require_checksum="${DOTCONFIG_REQUIRE_CHECKSUM:-1}"
   if [ -z "$expected" ]; then
-    if [ "${DOTCONFIG_REQUIRE_CHECKSUM:-0}" = "1" ]; then
-      log_warn "SHA-256 checksum unavailable for ${asset_name} (DOTCONFIG_REQUIRE_CHECKSUM=1); aborting."
+    if [ "$require_checksum" != "0" ]; then
+      log_warn "SHA-256 checksum unavailable for ${asset_name} (set DOTCONFIG_REQUIRE_CHECKSUM=0 to bypass); aborting."
       return 1
     fi
-    log_warn "SHA-256 checksum unavailable for ${asset_name}; continuing without checksum verification."
+    log_warn "SHA-256 checksum unavailable for ${asset_name}; continuing without checksum verification (DOTCONFIG_REQUIRE_CHECKSUM=0)."
     return 0
   fi
 
   local actual=""
   if ! actual="$(compute_sha256 "$archive_path")"; then
     log_warn "No sha256sum/shasum tool found; cannot verify ${asset_name}."
-    [ "${DOTCONFIG_REQUIRE_CHECKSUM:-0}" = "1" ] && return 1
+    [ "$require_checksum" != "0" ] && return 1
     return 0
   fi
   actual="$(printf '%s' "$actual" | tr '[:upper:]' '[:lower:]')"
@@ -1772,12 +1880,13 @@ install_neovim_release() {
 
   local asset_name="nvim-linux-${nvim_arch}.tar.gz"
   local url="https://github.com/neovim/neovim/releases/download/${tag}/${asset_name}"
+  local checksum_url="https://github.com/neovim/neovim/releases/download/${tag}/shasum.txt"
   local tmp_dir=""
   tmp_dir="$(mktemp -d "${TMPDIR:-/tmp}/dotconfig_nvim_XXXXXX")"
 
   log_info "Installing Neovim (${tag}, ${nvim_arch}) into /opt/nvim..."
   if curl -fsSL "$url" -o "${tmp_dir}/nvim.tar.gz" \
-    && verify_github_release_archive "${tmp_dir}/nvim.tar.gz" "neovim/neovim" "$tag" "$asset_name" "" \
+    && verify_github_release_archive "${tmp_dir}/nvim.tar.gz" "neovim/neovim" "$tag" "$asset_name" "$checksum_url" \
     && tar -xzf "${tmp_dir}/nvim.tar.gz" -C "$tmp_dir"; then
     local extracted=""
     extracted="$(find "$tmp_dir" -maxdepth 1 -mindepth 1 -type d -name 'nvim-linux*' | head -n 1 || true)"
@@ -2068,6 +2177,8 @@ MODULES=()
 
 main() {
   MODULES=()
+  local dump_extensions=false
+  local local_term_val=""
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -2084,8 +2195,8 @@ main() {
         exit 0
         ;;
       --dump-extensions)
-        dump_antigravity_extensions
-        exit 0
+        dump_extensions=true
+        shift
         ;;
       --use-apt)
         PRIVILEGE_OVERRIDE="apt"
@@ -2138,6 +2249,11 @@ main() {
     esac
   done
 
+  if [ "$dump_extensions" = true ]; then
+    dump_antigravity_extensions
+    exit $?
+  fi
+
   if [ ${#MODULES[@]} -eq 0 ]; then
     MODULES=("all")
   fi
@@ -2148,6 +2264,7 @@ main() {
   fi
   detect_environment
 
+  local mod
   for mod in "${MODULES[@]}"; do
     case "$mod" in
       nvim)             link_nvim ;;
