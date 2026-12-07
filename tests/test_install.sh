@@ -63,6 +63,7 @@ ARCH="x86_64";  assert_eq "amd64 x86_64" "$(detect_arch_pair)" "arch x86_64"
 ARCH="amd64";   assert_eq "amd64 x86_64" "$(detect_arch_pair)" "arch amd64"
 ARCH="aarch64"; assert_eq "arm64 aarch64" "$(detect_arch_pair)" "arch aarch64"
 ARCH="arm64";   assert_eq "arm64 aarch64" "$(detect_arch_pair)" "arch arm64"
+# shellcheck disable=SC2034
 ARCH="riscv64"; assert_eq "riscv64 riscv64" "$(detect_arch_pair)" "arch riscv64"
 
 # 2. version_ge
@@ -133,6 +134,7 @@ for m in all packages brew zsh; do
   assert_ok "modules_need_sudo '$m'" modules_need_sudo
 done
 for m in nvim tmux git agents fonts; do
+  # shellcheck disable=SC2034
   MODULES=("$m")
   assert_fail "modules_need_sudo '$m' false" modules_need_sudo
 done
@@ -209,6 +211,7 @@ assert_fail "missing checksum fails when DOTCONFIG_REQUIRE_CHECKSUM=1" \
 
 # 11. has_control_chars in validate_git_accounts
 ACCOUNT1_USER="gdtknight"; ACCOUNT1_NAME=$'Bad\nName'; ACCOUNT1_EMAIL="a@example.com"
+# shellcheck disable=SC2034
 ACCOUNT2_USER=""; ACCOUNT2_NAME=""; ACCOUNT2_EMAIL=""
 assert_fail "validate_git_accounts rejects newline in name1" validate_git_accounts "test.env"
 
