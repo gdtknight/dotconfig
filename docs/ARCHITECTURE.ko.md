@@ -93,19 +93,18 @@ sequenceDiagram
 
 ## 3. 계층형 설치 순서 (`./install.sh all`)
 
-전역 기반부터 특화 레이어 순으로 무인 단계를 먼저 끝내고, 대화형 계정 설정을 마지막에 배치.
+CLI·무인 기반 레이어를 먼저 구성하고 대화형 Git 계정 설정 후, 마지막 `run_gui_phase`에서 GUI 환경일 때만 폰트·터미널·IDE를 적용.
 
 | 단계 | 함수 / 모듈 | 주요 동작 | 비고 |
 | :---: | :--- | :--- | :--- |
-| **1** | `install_packages`<br>`install_fonts` | Homebrew/Linuxbrew + `Brewfile` CLI·macOS 앱 + 공용 Nerd Fonts | macOS Cask/CoreText, Linux zip/`fc-cache` |
+| **1** | `install_packages` | Homebrew(macOS), Ubuntu `sudo`(`apt`+최신 CLI) 또는 Rootless Linuxbrew | `--use-apt` / `--rootless` 수동 지정 가능 |
 | **2** | `link_git_base` | `~/.gitconfig`, `~/.gitignore` 심볼릭 링크 | 이후 `git clone` 단계의 전역 규칙 선행 |
-| **3** | `link_zsh` | OMZ, `.zshrc`/`.zprofile`/`.p10k.zsh`, Powerlevel10k, Zsh 플러그인 | 전역 `PATH`, 셸 환경 구성 |
-| **4** | `link_tmux` | `~/.tmux.conf`, TPM 클론, Tmux 플러그인 9종 | SSH/Linux 포함 GUI 무관 독립 모듈 |
-| **5** | `link_terminal` | `Alacritty`(기본값) / `WezTerm` / 건너뛰기 선택·설치·링크 | 미선택 저장소 심볼릭 링크 자동 제거 |
-| **6** | `link_nvim` | `~/.config/nvim` 심볼릭 링크 | `LazyVim` 및 커스텀 플러그인 9종 |
-| **7** | `link_ide` | VS Code / Antigravity / IntelliJ 링크, 확장 18종, Docker 패치 | `~/goinfre` 쿼터 격리 포함 |
-| **8** | `link_agents` | MCP 동기화, 3사 규칙·서브에이전트 13종·스킬·훅 링크, CLI 3종 | `agy`, `claude`, `codex` |
-| **9** | `setup_git_accounts` | 멀티 계정 워크스페이스, `ed25519` 키 발급, `includeIf`, `pbcopy` | 1~8단계 완료 후 마지막 대화형 단계 |
+| **3** | `link_zsh` | OMZ, `.zshrc`/`.zprofile`/`.p10k.zsh`, Powerlevel10k, Zsh 플러그인 | Ubuntu `sudo` 시 `/etc/shells` 등록 및 `chsh` 전환 |
+| **4** | `link_tmux` | `~/.tmux.conf`, TPM 클론, Tmux 플러그인 9종 | OSC 52 클립보드, 비배터리 서버 조건부 숨김 |
+| **5** | `link_nvim` | `~/.config/nvim` 심볼릭 링크 | `LazyVim` 및 커스텀 플러그인 9종 |
+| **6** | `link_agents` | MCP 동기화, 3사 규칙·서브에이전트 13종·스킬·훅 링크, CLI 3종 | `--skip-agents-cli` 지원, CLI 실패 시 계속 진행 |
+| **7** | `setup_git_accounts` | 단일/멀티 계정 워크스페이스, `ed25519` 키 발급, `includeIf` | 계정 1 비움 시 건너뛰기, 계정 2 비움 시 단일 모드 |
+| **8** | `run_gui_phase`<br>(`fonts`, `terminal`, `ide`) | Nerd Fonts, Alacritty/WezTerm 선택 링크, IDE 설정·확장 18종 | macOS 기본 실행 / Linux GUI 감지 시에만 실행(`--gui`·`--headless`) |
 
 ---
 
@@ -117,7 +116,7 @@ sequenceDiagram
 | **Zsh** | `zsh/{.zshrc,.zprofile,.p10k.zsh}` | `~/.zshrc`, `~/.zprofile`, `~/.p10k.zsh` | 동일 | 파일 링크 + OMZ/P10k/플러그인 부트스트랩 |
 | **Git** | `git/{.gitconfig,.gitignore}` | `~/.gitconfig`, `~/.gitignore`, `~/Projects/<account>/` | 동일 | 파일 링크 + `includeIf` SSH/서명 격리 |
 | **Tmux** | `tmux/tmux.conf` | `~/.tmux.conf` | 동일 | 파일 링크 + TPM & 플러그인 9종 동기화 |
-| **Terminal & Fonts** | `alacritty`, `wezterm/wezterm.lua` | `~/.config/alacritty` 또는 `~/.wezterm.lua`, `~/Library/Fonts` | 동일 + `~/.config/wezterm/wezterm.lua`, `~/.local/share/fonts` | Alacritty(기본)/WezTerm 택 1 + 1단계 폰트 |
+| **Terminal & Fonts** | `alacritty`, `wezterm/wezterm.lua` | `~/.config/alacritty` 또는 `~/.wezterm.lua`, `~/Library/Fonts` | 동일 + `~/.config/wezterm/wezterm.lua`, `~/.local/share/fonts` | Alacritty(기본)/WezTerm 택 1 + GUI 단계 폰트 |
 | **Claude Code** | `agents/shared/*`, `agents/claude/settings.json` | `~/.claude/{CLAUDE.md,rules,agents,skills/*,hooks,settings.json}` | 동일 | 공용 규칙·서브에이전트·스킬·훅 + CLI |
 | **Gemini / AGY** | `agents/shared/*`, `agents/gemini/*` | `~/.gemini/{GEMINI.md,agents}`, `~/.gemini/config/{rules,hooks,mcp_config.json,skills/*}` | 동일 | 공용 규칙·스킬·MCP + `agy` CLI |
 | **Codex** | `agents/shared/*`, `agents/codex/*` | `~/.codex/{AGENTS.md,config.toml,rules,agents,hooks,skills/*/SKILL.md}` | 동일 | 공용 규칙·스킬·TOML 래퍼 + CLI |
@@ -143,7 +142,7 @@ sequenceDiagram
 * **결정**: `docker/formatter/Dockerfile`(`debian:bookworm-slim`)에 5종 언어를 패키징해 `docker run --rm`으로 격리 실행하고 미가동 시 로컬 바이너리 폴백 적용
 * **결과**: OS 무관 동일 포맷 결과 확보 및 호스트 의존성 최소화
 
-### ADR-04: 쿼터 제한 환경 격리(`~/goinfre`) 및 Rootless Linuxbrew 지원
-* **배경**: 공용 클러스터 워크스테이션은 홈 디렉터리 NFS 디스크 쿼터가 작고 `sudo` 차단
-* **결정**: `~/goinfre` 감지 시 IDE 확장(`link_ide`)과 Linux의 `~/.linuxbrew`·`~/.cache/Homebrew`(`install_packages`)를 심볼릭 링크 격리하고 `Brewfile` macOS 앱을 `if OS.mac?` 블록으로 분리
-* **결과**: 개인 macOS와 NFS 쿼터 제한 Linux 클러스터 간 동일 도구 체인 유지
+### ADR-04: Ubuntu `sudo`/`apt` 이원화, Rootless `~/goinfre` 격리 및 Headless 우선 GUI 분기
+* **배경**: 클라우드 Ubuntu VM(`sudo` 가능·ARM64/x86_64·기본 `bash`·Headless)에서는 무거운 Linuxbrew가 불필요한 반면, 42 클러스터는 `sudo` 차단 및 홈 디스크 쿼터 제한 존재
+* **결정**: `detect_environment()`가 실권한(`id -u`/`sudo -n`/`sudo -v`)과 GUI(`SSH_*`/`WSL`/`DISPLAY`/`WAYLAND_DISPLAY`)를 판별해 `sudo` 환경은 `apt` + GitHub Release 최신 바이너리(`neovim`, `lazygit`, `fzf`, `zoxide`, `eza`, `gh`) + `chsh -s zsh`로, 무권한 환경은 `~/goinfre` 격리형 Rootless Linuxbrew로 분기하며, `all` 실행 시 GUI 모듈을 마지막 `run_gui_phase`에서 조건부 실행
+* **결과**: `sudo` 클라우드 VM과 무권한 클러스터, macOS 데스크톱 모두에서 불필요한 컴파일과 Headless 프롬프트 없이 일관된 환경 유지

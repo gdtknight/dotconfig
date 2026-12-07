@@ -85,5 +85,9 @@ jobs:
           print("README bash block verification passed")
           PY
 
-      - name: Run installer dry-run simulation
-        run: NONINTERACTIVE=1 ./install.sh --dry-run all
+      - name: Run installer dry-run simulations
+        run: |
+          NONINTERACTIVE=1 ./install.sh --dry-run all
+          NONINTERACTIVE=1 ./install.sh --rootless --headless --dry-run all
+          NONINTERACTIVE=1 ./install.sh --use-apt --gui --terminal none --dry-run all
+          NONINTERACTIVE=1 ./install.sh --skip-agents-cli --dry-run agents
