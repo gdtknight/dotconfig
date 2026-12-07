@@ -152,6 +152,7 @@ ACCOUNT1_USER="gdtknight"; ACCOUNT1_NAME="Yoshin"; ACCOUNT1_EMAIL="a@example.com
 ACCOUNT2_USER="work"; ACCOUNT2_NAME="Work"; ACCOUNT2_EMAIL="b@example.com"
 assert_ok "validate_git_accounts dual" validate_git_accounts "test.env"
 assert_eq "work" "$ACCOUNT2_USER" "dual preserves account 2"
+assert_eq "b@example.com" "$ACCOUNT2_EMAIL" "dual preserves account 2 email"
 
 ACCOUNT1_USER="gdtknight"; ACCOUNT1_NAME="Yoshin"; ACCOUNT1_EMAIL="a@example.com"
 ACCOUNT2_USER=""; ACCOUNT2_NAME=""; ACCOUNT2_EMAIL=""
@@ -211,7 +212,6 @@ assert_fail "missing checksum fails when DOTCONFIG_REQUIRE_CHECKSUM=1" \
 
 # 11. has_control_chars in validate_git_accounts
 ACCOUNT1_USER="gdtknight"; ACCOUNT1_NAME=$'Bad\nName'; ACCOUNT1_EMAIL="a@example.com"
-# shellcheck disable=SC2034
 ACCOUNT2_USER=""; ACCOUNT2_NAME=""; ACCOUNT2_EMAIL=""
 assert_fail "validate_git_accounts rejects newline in name1" validate_git_accounts "test.env"
 
