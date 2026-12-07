@@ -6,9 +6,13 @@
 3. Stop: 장시간 작업 완료 시 macOS 네이티브 알림
 """
 
+from __future__ import annotations
+
 import json
 import os
+import posixpath
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -18,57 +22,56 @@ import sys
 # 1. 차단 규칙 정의 (Guard Rules)
 # ------------------------------------------------------------------------------
 
-# 파괴적 명령어 패턴 (고정 문자열 / 정규식)
+DOCKER_TIMEOUT_SECONDS = 8
+LOCAL_TIMEOUT_SECONDS = 4
+
+# 파괴적 명령어 패턴 (따옴표 불일치 폴백용)
 DANGEROUS_COMMAND_PATTERNS = [
     (
-        r"git\s+push\s+.*(--force\b|-f\b)",
+        r"git\s+(?:-\S+(?:\s+\S+)?\s+)*push\s+.*(--force\b(?!-with-lease|-if-includes)|-f\b)",
         "강제 푸시(git push --force)는 원격 히스토리를 덮어쓸 수 있어 차단됩니다.",
     ),
     (
-        r"git\s+reset\s+--hard",
+        r"git\s+(?:-\S+(?:\s+\S+)?\s+)*reset\s+.*--hard\b",
         "하드 리셋(git reset --hard)은 작업 내용을 영구 유실시킬 수 있어 차단됩니다.",
     ),
     (
-        r"git\s+clean\s+-[a-zA-Z]*f",
+        r"git\s+(?:-\S+(?:\s+\S+)?\s+)*clean\s+.*-[a-zA-Z]*f",
         "git clean -f 명령은 추적되지 않는 파일을 강제 삭제하므로 차단됩니다.",
     ),
     (
-        r"git\s+checkout\s+(\.|-f\b|--force)",
+        r"git\s+(?:-\S+(?:\s+\S+)?\s+)*checkout\s+(?:\.|-f\b|--force\b)",
         "git checkout . / -f 명령은 수정사항을 되돌리므로 차단됩니다.",
     ),
     (r"\bmkfs(\.\w+)?\b", "파일 시스템 포맷(mkfs) 명령은 차단됩니다."),
-    (r"\bdd\s+if=", "dd 저수준 디스크 덮어쓰기 명령은 차단됩니다."),
+    (r"\bdd\s+.*\bif=", "dd 저수준 디스크 덮어쓰기 명령은 차단됩니다."),
 ]
 
-# 시스템 핵심 디렉터리 (전체 삭제 방지용)
+# 시스템 핵심 디렉터리 (전체 삭제 방지용, 정규화 경로 기준)
 CRITICAL_SYSTEM_DIRS = {
     "/",
-    "/*",
     "/system",
-    "/system/*",
     "/library",
-    "/library/*",
     "/usr",
-    "/usr/*",
     "/bin",
-    "/bin/*",
     "/sbin",
-    "/sbin/*",
     "/etc",
-    "/etc/*",
     "/var",
-    "/var/*",
     "/dev",
-    "/dev/*",
     "/opt",
-    "/opt/*",
     "/private",
-    "/private/*",
     "/applications",
-    "/applications/*",
+    "/home",
+    "/users",
+    "/root",
+    "/boot",
+    "/lib",
+    "/lib64",
+    "/proc",
+    "/sys",
 }
 
-# 홈 디렉터리 전체 타겟
+# 홈 디렉터리 전체 타겟 (리터럴)
 CRITICAL_HOME_TARGETS = {
     "~",
     "~/",
@@ -81,110 +84,380 @@ CRITICAL_HOME_TARGETS = {
     "${home}/*",
 }
 
+_SUDO_ARG_FLAGS = {"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U"}
+_ENV_ARG_FLAGS = {"-u", "-C", "-S"}
+_GIT_ARG_FLAGS = {
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--exec-path",
+    "--super-prefix",
+}
+_CHMOD_777_MODES = {"777", "0777", "a+rwx", "a=rwx", "ugo+rwx", "ugo=rwx"}
+
+
+def _split_subcommands(cmd: str) -> tuple[list[list[str]], bool]:
+    """셸 명령 문자열을 따옴표와 제어 연산자 기준으로 서브커맨드 토큰 리스트로 분리합니다."""
+    try:
+        lexer = shlex.shlex(cmd, posix=True, punctuation_chars=True)
+        lexer.whitespace_split = True
+        lexer.whitespace = " \t\r"
+        tokens = list(lexer)
+        unbalanced = False
+    except ValueError:
+        sub_cmds = [
+            re.split(r"\s+", sub.strip())
+            for sub in re.split(r"[;&|\n]+", cmd)
+            if sub.strip()
+        ]
+        return sub_cmds, True
+
+    sub_cmds: list[list[str]] = []
+    current: list[str] = []
+    separators = {";", "&&", "||", "|", "&", "\n"}
+    for tok in tokens:
+        if tok in separators:
+            if current:
+                sub_cmds.append(current)
+                current = []
+        else:
+            current.append(tok)
+    if current:
+        sub_cmds.append(current)
+    return sub_cmds, unbalanced
+
+
+def _unwrap_sudo(tokens: list[str]) -> list[str]:
+    i = 1
+    while i < len(tokens):
+        arg = tokens[i]
+        if arg == "--":
+            return tokens[i + 1 :]
+        if arg in _SUDO_ARG_FLAGS:
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        break
+    return tokens[i:]
+
+
+def _unwrap_env(tokens: list[str]) -> list[str]:
+    i = 1
+    while i < len(tokens):
+        arg = tokens[i]
+        if arg == "--":
+            return tokens[i + 1 :]
+        if arg in _ENV_ARG_FLAGS:
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        if "=" in arg and not arg.startswith("="):
+            i += 1
+            continue
+        break
+    return tokens[i:]
+
+
+def _unwrap_timeout(tokens: list[str]) -> list[str]:
+    i = 1
+    while i < len(tokens):
+        arg = tokens[i]
+        if arg == "--":
+            i += 1
+            break
+        if arg in ("-s", "--signal", "-k", "--kill-after"):
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        # 첫 번째 비플래그 인자(duration) 건너뛰기
+        i += 1
+        break
+    return tokens[i:]
+
+
+def _unwrap_nice(tokens: list[str]) -> list[str]:
+    i = 1
+    while i < len(tokens):
+        arg = tokens[i]
+        if arg == "--":
+            return tokens[i + 1 :]
+        if arg == "-n":
+            i += 2
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        break
+    return tokens[i:]
+
+
+def _unwrap_command(tokens: list[str], depth: int = 0) -> list[list[str]]:
+    """sudo/env/nohup/sh -c 등 중첩 실행 래퍼를 재귀적으로 벗겨 실제 명령을 추출합니다."""
+    if not tokens:
+        return []
+    if depth > 5:
+        return [tokens]
+
+    cur = list(tokens)
+    while cur:
+        base = os.path.basename(cur[0]).lstrip("\\")
+        if base == "sudo":
+            cur = _unwrap_sudo(cur)
+        elif base == "env":
+            cur = _unwrap_env(cur)
+        elif base in ("nohup", "time", "exec", "command"):
+            i = 1
+            while i < len(cur) and cur[i].startswith("-"):
+                if cur[i] == "--":
+                    i += 1
+                    break
+                i += 1
+            cur = cur[i:]
+        elif base == "nice":
+            cur = _unwrap_nice(cur)
+        elif base == "timeout":
+            cur = _unwrap_timeout(cur)
+        else:
+            break
+
+    if not cur:
+        return []
+
+    base = os.path.basename(cur[0]).lstrip("\\")
+    if base in ("sh", "bash", "zsh", "dash"):
+        for idx, arg in enumerate(cur[1:], start=1):
+            if arg == "--":
+                break
+            if arg == "-c" or re.match(r"^-[a-zA-Z]*c$", arg):
+                if idx + 1 < len(cur):
+                    inner_subs, _ = _split_subcommands(cur[idx + 1])
+                    expanded: list[list[str]] = []
+                    for sub in inner_subs:
+                        expanded.extend(_unwrap_command(sub, depth + 1))
+                    return expanded or [cur]
+                break
+
+    return [cur]
+
+
+def _normalize_target_path(target: str) -> tuple[str, bool]:
+    """삭제/권한 변경 대상 경로를 정규화하고 (정규화경로, 홈디렉터리여부)를 반환합니다."""
+    clean = target.strip().strip("\"'`;")
+    if not clean:
+        return "", False
+
+    lower_clean = clean.lower()
+    if lower_clean in CRITICAL_HOME_TARGETS:
+        return "~", True
+
+    if clean.endswith("/*"):
+        clean = clean[:-2] or "/"
+
+    if clean.startswith("/"):
+        norm = posixpath.normpath(clean)
+    else:
+        norm = clean.rstrip("/") or "/"
+
+    home_dir = posixpath.normpath(os.path.expanduser("~"))
+    home_real = posixpath.normpath(os.path.realpath(home_dir))
+    is_home = norm in (home_dir, home_real)
+    return norm.lower(), is_home
+
+
+def _extract_rm_targets(rm_args: list[str]) -> tuple[bool, list[str]]:
+    has_recursive = False
+    targets: list[str] = []
+    after_double_dash = False
+    for arg in rm_args:
+        if not after_double_dash and arg == "--":
+            after_double_dash = True
+            continue
+        if not after_double_dash and arg.startswith("-"):
+            if arg == "--recursive" or re.match(r"^-[a-zA-Z]*[rR]", arg):
+                has_recursive = True
+            continue
+        if arg.strip("\"'`;"):
+            targets.append(arg)
+    return has_recursive, targets
+
 
 def is_dangerous_rm(cmd: str) -> bool:
     """rm 명령어의 타겟을 정밀 분석하여 루트, 홈, 시스템 주요 디렉터리 전체 삭제만 선별 차단합니다.
 
     /tmp/..., ~/.cache/..., 프로젝트 내부 서브디렉터리 등 안전한 하위 경로 삭제는 허용합니다.
     """
-    sub_cmds = re.split(r"[;&|]+", cmd)
+    sub_cmds, _ = _split_subcommands(cmd)
     for sub in sub_cmds:
-        tokens = sub.strip().split()
-        if not tokens:
-            continue
+        for tokens in _unwrap_command(sub):
+            if not tokens:
+                continue
+            if os.path.basename(tokens[0]).lstrip("\\") != "rm":
+                continue
 
-        cmd_idx = 0
-        if tokens[0] in ("sudo", "env", "nohup") and len(tokens) > 1:
-            cmd_idx = 1
+            has_recursive, targets = _extract_rm_targets(tokens[1:])
+            if not has_recursive:
+                continue
 
-        if cmd_idx >= len(tokens) or tokens[cmd_idx] != "rm":
-            continue
-
-        rm_args = tokens[cmd_idx + 1 :]
-        # 재귀 플래그(-r, -R, -rf, -fr, --recursive 등) 확인
-        has_recursive = any(
-            arg == "--recursive" or re.search(r"^-[a-zA-Z]*[rR]", arg)
-            for arg in rm_args
-        )
-        if not has_recursive:
-            continue
-
-        # 타겟 인자 추출
-        targets = [
-            arg.strip("\"'`;")
-            for arg in rm_args
-            if not arg.startswith("-") and arg.strip("\"'`;")
-        ]
-
-        for target in targets:
-            norm = target.strip().rstrip("/")
-            norm_lower = norm.lower()
-
-            # 1. 루트 전체 삭제 (예: /, /*)
-            if norm in ("", "/", "/*"):
-                return True
-
-            # 2. 홈 디렉터리 전체 삭제 (예: ~, ~/, ~/*, $HOME 등)
-            if (
-                norm_lower in CRITICAL_HOME_TARGETS
-                or target.strip().lower() in CRITICAL_HOME_TARGETS
-            ):
-                return True
-
-            # 3. 시스템 주요 최상위 디렉터리 전체 삭제 (예: /System, /Library, /usr 등)
-            # 단, /tmp/xxx, ~/.cache/xxx 등 구체적 하위 경로는 안전하므로 허용
-            if norm_lower in CRITICAL_SYSTEM_DIRS:
-                return True
+            for target in targets:
+                norm, is_home = _normalize_target_path(target)
+                if is_home or norm in CRITICAL_SYSTEM_DIRS:
+                    return True
 
     return False
 
 
 def is_dangerous_chmod(cmd: str) -> bool:
-    """루트 또는 홈 전체에 chmod -R 777을 부여하는 파괴적 명령만 선별 차단합니다."""
-    sub_cmds = re.split(r"[;&|]+", cmd)
+    """루트, 홈, 시스템 핵심 디렉터리 전체에 chmod -R 777/a+rwx를 부여하는 명령만 선별 차단합니다."""
+    sub_cmds, _ = _split_subcommands(cmd)
     for sub in sub_cmds:
-        tokens = sub.strip().split()
-        if not tokens:
-            continue
+        for tokens in _unwrap_command(sub):
+            if not tokens:
+                continue
+            if os.path.basename(tokens[0]).lstrip("\\") != "chmod":
+                continue
 
-        cmd_idx = 0
-        if tokens[0] in ("sudo", "env", "nohup") and len(tokens) > 1:
-            cmd_idx = 1
+            args = tokens[1:]
+            has_recursive = False
+            has_777 = False
+            targets: list[str] = []
+            after_double_dash = False
 
-        if cmd_idx >= len(tokens) or tokens[cmd_idx] != "chmod":
-            continue
+            for arg in args:
+                if not after_double_dash and arg == "--":
+                    after_double_dash = True
+                    continue
+                if not after_double_dash and arg.startswith("-"):
+                    if arg in ("-R", "-r", "--recursive") or re.match(
+                        r"^-[a-zA-Z]*R", arg
+                    ):
+                        has_recursive = True
+                    continue
+                if arg in _CHMOD_777_MODES:
+                    has_777 = True
+                    continue
+                if arg.strip("\"'`;"):
+                    targets.append(arg)
 
-        args = tokens[cmd_idx + 1 :]
-        has_recursive = any(
-            arg in ("-R", "-r") or re.search(r"^-[a-zA-Z]*R", arg) for arg in args
-        )
-        has_777 = any("777" in arg for arg in args)
+            if not (has_recursive and has_777):
+                continue
 
-        if not (has_recursive and has_777):
-            continue
-
-        targets = [
-            arg.strip("\"'`;")
-            for arg in args
-            if not arg.startswith("-") and "777" not in arg
-        ]
-        for target in targets:
-            norm = target.strip().rstrip("/").lower()
-            if norm in ("", "/", "/*") or norm in CRITICAL_HOME_TARGETS:
-                return True
+            for target in targets:
+                norm, is_home = _normalize_target_path(target)
+                if is_home or norm in CRITICAL_SYSTEM_DIRS:
+                    return True
 
     return False
 
+
+def _extract_git_subcommand(args: list[str]) -> tuple[str, list[str]]:
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        if arg in _GIT_ARG_FLAGS:
+            i += 2
+            continue
+        if any(arg.startswith(flag + "=") for flag in _GIT_ARG_FLAGS):
+            i += 1
+            continue
+        if arg.startswith("-"):
+            i += 1
+            continue
+        return arg, args[i + 1 :]
+    return "", []
+
+
+def _check_git_command(args: list[str]) -> str | None:
+    subcmd, sub_args = _extract_git_subcommand(args)
+    if subcmd == "push":
+        positional_count = 0
+        after_double_dash = False
+        for arg in sub_args:
+            if not after_double_dash and arg == "--":
+                after_double_dash = True
+                continue
+            if not after_double_dash and arg.startswith("-"):
+                if arg == "--force" or re.match(r"^-[a-zA-Z]*f$", arg):
+                    return "강제 푸시(git push --force)는 원격 히스토리를 덮어쓸 수 있어 차단됩니다."
+                continue
+            positional_count += 1
+            if positional_count >= 2 and arg.startswith("+"):
+                return "강제 푸시(+refspec)는 원격 히스토리를 덮어쓸 수 있어 차단됩니다."
+    elif subcmd == "reset":
+        if "--hard" in sub_args:
+            return "하드 리셋(git reset --hard)은 작업 내용을 영구 유실시킬 수 있어 차단됩니다."
+    elif subcmd == "clean":
+        for arg in sub_args:
+            if arg == "--":
+                break
+            if arg == "--force" or re.match(r"^-[a-zA-Z]*f", arg):
+                return "git clean -f 명령은 추적되지 않는 파일을 강제 삭제하므로 차단됩니다."
+    elif subcmd == "checkout":
+        after_double_dash = False
+        for arg in sub_args:
+            if not after_double_dash and arg == "--":
+                after_double_dash = True
+                continue
+            if not after_double_dash and (
+                arg == "--force" or re.match(r"^-[a-zA-Z]*f", arg)
+            ):
+                return "git checkout -f 명령은 수정사항을 되돌리므로 차단됩니다."
+            if arg == ".":
+                return "git checkout . 명령은 수정사항을 되돌리므로 차단됩니다."
+    return None
+
+
+def check_dangerous_command(cmd: str) -> str | None:
+    """파괴적 git/mkfs/dd 명령어를 언래핑된 토큰 기준으로 검사해 차단 사유를 반환합니다."""
+    sub_cmds, unbalanced = _split_subcommands(cmd)
+    for sub in sub_cmds:
+        for tokens in _unwrap_command(sub):
+            if not tokens:
+                continue
+            base = os.path.basename(tokens[0]).lstrip("\\").lower()
+            if base == "git":
+                reason = _check_git_command(tokens[1:])
+                if reason:
+                    return reason
+            elif base == "mkfs" or base.startswith("mkfs."):
+                return "파일 시스템 포맷(mkfs) 명령은 차단됩니다."
+            elif base == "dd" and any(
+                arg.startswith("if=") or arg.startswith("of=/dev/")
+                for arg in tokens[1:]
+            ):
+                return "dd 저수준 디스크 덮어쓰기 명령은 차단됩니다."
+
+    if unbalanced:
+        for pattern, msg in DANGEROUS_COMMAND_PATTERNS:
+            if re.search(pattern, cmd, re.IGNORECASE):
+                return msg
+
+    return None
+
+
 # 민감 파일 패턴 (example, sample, template 은 허용)
 SENSITIVE_FILE_PATTERN = re.compile(
-    r"(^|/)(?!\.env\.(example|sample|template))(\.env(\..+)?|id_rsa(\.pub)?|id_ed25519(\.pub)?|.*\.pem|.*\.key|credentials\.json|oauth_creds\.json|auth\.json)$",
+    r"(^|/)(?!\.(?:env|netrc|npmrc)\.(?:example|sample|template)$)"
+    r"(\.env(\..+)?|git-accounts\.env"
+    r"|id_(?:rsa|ed25519|ecdsa|dsa)(?:[._-][a-zA-Z0-9._-]+)?"
+    r"|.*\.pem|.*\.key|credentials\.json|oauth_creds\.json|auth\.json"
+    r"|\.(?:netrc|npmrc)(\..+)?)$",
     re.IGNORECASE,
 )
 
 # API 키 및 시크릿 토큰 패턴
 SECRET_PATTERNS = [
-    (re.compile(r"ghp_[a-zA-Z0-9]{36}"), "GitHub Personal Access Token"),
+    (re.compile(r"gh[opusr]_[a-zA-Z0-9]{36}"), "GitHub Token"),
     (re.compile(r"github_pat_[a-zA-Z0-9_]{82}"), "GitHub Fine-Grained Token"),
+    (re.compile(r"sk-ant-[a-zA-Z0-9_-]{20,}"), "Anthropic API Key"),
+    (re.compile(r"sk-(?:proj|svcacct)-[a-zA-Z0-9_-]{20,}"), "OpenAI Project/Service Key"),
     (re.compile(r"sk-[a-zA-Z0-9]{48}"), "OpenAI API Key"),
     (re.compile(r"AIzaSy[a-zA-Z0-9_-]{33}"), "Google API Key"),
     (re.compile(r"AKIA[0-9A-Z]{16}"), "AWS Access Key"),
@@ -197,30 +470,38 @@ SECRET_PATTERNS = [
 # ------------------------------------------------------------------------------
 
 
-def parse_input():
-    """stdin에서 JSON을 읽어 도구 이름과 인자를 정규화하여 반환"""
+def parse_input() -> tuple[dict | None, str | None]:
+    """stdin에서 JSON을 읽어 (payload, error_msg)를 반환합니다."""
     try:
         raw = sys.stdin.read()
         if not raw.strip():
-            return {}
-        return json.loads(raw)
-    except Exception:
-        return {}
+            return {}, None
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            return None, "payload must be a JSON object"
+        return data, None
+    except Exception as exc:
+        return None, str(exc)
 
 
-def extract_tool_info(payload):
+def extract_tool_info(payload: dict) -> tuple[str, dict]:
     """플랫폼별 페이로드 차이를 흡수하여 (tool_name, args) 추출"""
     # Gemini / Antigravity 포맷
     if "toolCall" in payload:
-        tc = payload.get("toolCall", {})
-        return tc.get("name", ""), tc.get("args", {})
+        tc = payload.get("toolCall")
+        if not isinstance(tc, dict):
+            return "", {}
+        args = tc.get("args")
+        return str(tc.get("name") or ""), args if isinstance(args, dict) else {}
 
     # Claude / Codex 포맷
-    tool_name = payload.get("tool_name") or payload.get("name", "")
+    tool_name = payload.get("tool_name") or payload.get("name") or ""
     tool_args = (
-        payload.get("tool_input") or payload.get("args") or payload.get("input", {})
+        payload.get("tool_input") or payload.get("args") or payload.get("input") or {}
     )
-    return tool_name, tool_args
+    if not isinstance(tool_args, dict):
+        tool_args = {}
+    return str(tool_name), tool_args
 
 
 # ------------------------------------------------------------------------------
@@ -228,8 +509,39 @@ def extract_tool_info(payload):
 # ------------------------------------------------------------------------------
 
 
+def _is_sensitive_path(candidate: str) -> bool:
+    stripped = candidate.strip("\"'")
+    if not stripped:
+        return False
+    checks = [stripped, os.path.basename(stripped)]
+    expanded = os.path.expanduser(stripped)
+    if os.path.isabs(expanded) or os.path.exists(expanded) or os.path.islink(expanded):
+        checks.append(os.path.realpath(expanded))
+    return any(SENSITIVE_FILE_PATTERN.search(item) for item in checks if item)
+
+
+def _iter_write_contents(tool_args: dict):
+    for key in ("Content", "content", "Replacement", "new_string", "new_str"):
+        val = tool_args.get(key)
+        if isinstance(val, str) and val:
+            yield val
+
+    for edits_key in ("Edits", "edits"):
+        edits = tool_args.get(edits_key)
+        if isinstance(edits, list):
+            for item in edits:
+                if isinstance(item, dict):
+                    for key in ("Replacement", "new_string", "new_str"):
+                        val = item.get(key)
+                        if isinstance(val, str) and val:
+                            yield val
+
+
 def handle_pre_tool():
-    payload = parse_input()
+    payload, parse_error = parse_input()
+    if parse_error or payload is None:
+        deny(f"훅 입력 JSON 파싱 실패로 안전상 차단되었습니다: {parse_error}")
+
     tool_name, tool_args = extract_tool_info(payload)
 
     # 1) 명령어 검사 (run_command, Bash, terminal 등)
@@ -239,26 +551,33 @@ def handle_pre_tool():
         or tool_args.get("cmd")
         or ""
     )
-    if cmd:
-        # 위험 명령어 검사 (정규식 패턴)
-        for pattern, msg in DANGEROUS_COMMAND_PATTERNS:
-            if re.search(pattern, cmd, re.IGNORECASE):
-                deny(f"위험한 명령어 차단: {msg} (명령: '{cmd[:80]}...')")
+    if isinstance(cmd, str) and cmd:
+        # 위험 명령어 검사 (토큰 언래핑 기반)
+        danger_reason = check_dangerous_command(cmd)
+        if danger_reason:
+            deny(f"위험한 명령어 차단: {danger_reason} (명령: '{cmd[:80]}...')")
 
         # 파괴적 삭제(rm) 검사 (루트/홈/시스템 핵심 디렉터리 정밀 차단)
         if is_dangerous_rm(cmd):
-            deny(f"위험한 명령어 차단: 루트(/), 홈(~), 또는 시스템 핵심 디렉터리 전체 삭제 명령은 차단됩니다. (명령: '{cmd[:80]}...')")
+            deny(
+                f"위험한 명령어 차단: 루트(/), 홈(~), 또는 시스템 핵심 디렉터리 전체 삭제 명령은 차단됩니다. (명령: '{cmd[:80]}...')"
+            )
 
         # 파괴적 권한 변경(chmod 777) 검사
         if is_dangerous_chmod(cmd):
-            deny(f"위험한 명령어 차단: 루트(/) 또는 홈(~) 전체에 777 권한 부여는 보안상 차단됩니다. (명령: '{cmd[:80]}...')")
+            deny(
+                f"위험한 명령어 차단: 루트(/), 홈(~), 또는 시스템 핵심 디렉터리 전체에 777 권한 부여는 보안상 차단됩니다. (명령: '{cmd[:80]}...')"
+            )
 
-        # 시크릿 파일 접근 검사 (예: cat .env, rm .env)
-        tokens = re.split(r"\s+", cmd)
-        for token in tokens:
-            cleaned = token.strip("\"'`;|&<>()")
-            if cleaned and SENSITIVE_FILE_PATTERN.search(cleaned):
-                deny(f"민감한 시크릿 파일 직접 접근 차단: '{cleaned}'")
+        # 시크릿 파일 접근 검사 (cat .env, cat<.env, python -c 'open(".env")' 등)
+        sub_cmds, _ = _split_subcommands(cmd)
+        raw_tokens = [tok for sub in sub_cmds for tok in sub]
+        if not raw_tokens:
+            raw_tokens = re.split(r"\s+", cmd)
+        for token in raw_tokens:
+            for part in re.split(r"[=:<>\(\)\"',;]+", token):
+                if part and _is_sensitive_path(part):
+                    deny(f"민감한 시크릿 파일 직접 접근 차단: '{part}'")
 
         # API 키 및 시크릿 누출 검사
         for pattern, secret_type in SECRET_PATTERNS:
@@ -273,26 +592,28 @@ def handle_pre_tool():
         or tool_args.get("file")
         or ""
     )
-    if file_path:
+    if isinstance(file_path, str) and file_path:
         norm_path = os.path.basename(file_path.strip("\"'"))
-        if SENSITIVE_FILE_PATTERN.search(norm_path) or SENSITIVE_FILE_PATTERN.search(
-            file_path
-        ):
-            # 파일 읽기/쓰기 차단
+        if _is_sensitive_path(file_path):
             deny(
-                f"민감한 시크릿 파일({norm_path}) 접근 또는 수정 시도가 차단되었습니다."
+                f"민감한 시크릿 파일({norm_path or file_path}) 접근 또는 수정 시도가 차단되었습니다."
             )
+
+    # 3) 파일 생성/수정 본문 내 시크릿 하드코딩 검사
+    for content in _iter_write_contents(tool_args):
+        for pattern, secret_type in SECRET_PATTERNS:
+            if pattern.search(content):
+                deny(f"파일 작성 내용 내 민감 정보({secret_type}) 하드코딩 차단")
 
     # 정상 허용
     allow()
 
 
 def deny(reason: str):
-    """차단 응답 출력 및 종료"""
+    """차단 응답 출력 및 종료 (exit 2: Claude Code / Gemini / AGY 공통 차단 코드)"""
     sys.stderr.write(f"\n[Security Guard] {reason}\n")
-    # Gemini / Antigravity 규격 JSON
     print(json.dumps({"decision": "deny", "reason": reason}))
-    sys.exit(1)
+    sys.exit(2)
 
 
 def allow():
@@ -334,7 +655,10 @@ FORMATTER_COMMANDS = {
 
 
 def handle_post_tool():
-    payload = parse_input()
+    payload, parse_error = parse_input()
+    if parse_error or payload is None:
+        print(json.dumps({}))
+        sys.exit(0)
     tool_name, tool_args = extract_tool_info(payload)
 
     # 파일 생성/수정 도구인 경우에만 포매터 실행
@@ -349,7 +673,7 @@ def handle_post_tool():
         or tool_args.get("file_path")
         or ""
     )
-    if not file_path or not os.path.isfile(file_path):
+    if not isinstance(file_path, str) or not file_path or not os.path.isfile(file_path):
         print(json.dumps({}))
         sys.exit(0)
 
@@ -370,44 +694,53 @@ def format_file(file_path: str):
     if not cmd_prefix:
         return
 
-    # 심볼릭 링크 해석을 포함한 정규 절대 경로
+    # 심볼릭 링크 해석을 포함한 정규 절대 경로 (단일 상위 디렉터리만 /workspace에 마운트)
     abs_path = os.path.realpath(os.path.abspath(file_path))
+    if not os.path.isfile(abs_path):
+        return
     file_dir = os.path.dirname(abs_path)
-    home_dir = os.path.realpath(os.path.expanduser("~"))
+    file_name = os.path.basename(abs_path)
+    if os.path.commonpath([file_dir, abs_path]) != file_dir:
+        return
+    container_target = f"/workspace/{file_name}"
 
-    # 1) Docker 단발성 컨테이너 실행 시도
+    # 1) Docker 단발성 컨테이너 실행 시도 (무네트워크·최소권한·비루트·단일 디렉터리 마운트)
     docker_bin = shutil.which("docker")
     if docker_bin:
         try:
-            # 기본적으로 홈 디렉터리 마운트
-            volume_args = ["-v", f"{home_dir}:{home_dir}"]
-            # 임시 폴더 또는 홈 외부 경로 접근 지원
-            if abs_path.startswith("/private/"):
-                volume_args.extend(["-v", "/private:/private"])
-            elif not abs_path.startswith(home_dir):
-                volume_args.extend(["-v", f"{file_dir}:{file_dir}"])
-
-            docker_cmd = (
+            docker_cmd = [
+                docker_bin,
+                "run",
+                "--rm",
+                "--network=none",
+                "--cap-drop=ALL",
+                "--security-opt=no-new-privileges",
+            ]
+            if hasattr(os, "getuid") and hasattr(os, "getgid"):
+                docker_cmd.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
+            docker_cmd.extend(
                 [
-                    docker_bin,
-                    "run",
-                    "--rm",
-                ]
-                + volume_args
-                + [
+                    "-e",
+                    "HOME=/tmp",
+                    "-v",
+                    f"{file_dir}:/workspace",
                     "-w",
-                    file_dir,
+                    "/workspace",
                     DOCKER_IMAGE,
                 ]
-                + cmd_prefix
-                + [abs_path]
             )
+            target_args = (
+                [container_target]
+                if cmd_prefix[0] == "google-java-format"
+                else ["--", container_target]
+            )
+            docker_cmd.extend(cmd_prefix + target_args)
 
             res = subprocess.run(
                 docker_cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=15,
+                timeout=DOCKER_TIMEOUT_SECONDS,
             )
             if res.returncode == 0:
                 return
@@ -419,22 +752,27 @@ def format_file(file_path: str):
         local_tool = cmd_prefix[0]
         local_bin = shutil.which(local_tool)
         if local_bin:
-            local_cmd = [local_bin] + cmd_prefix[1:] + [abs_path]
+            target_args = (
+                [abs_path]
+                if local_tool == "google-java-format"
+                else ["--", abs_path]
+            )
+            local_cmd = [local_bin] + cmd_prefix[1:] + target_args
             subprocess.run(
                 local_cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
-                timeout=5,
+                timeout=LOCAL_TIMEOUT_SECONDS,
             )
         elif ext == ".py":
             # Python: ruff 없으면 black 시도
             black_bin = shutil.which("black")
             if black_bin:
                 subprocess.run(
-                    [black_bin, "-q", abs_path],
+                    [black_bin, "-q", "--", abs_path],
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
-                    timeout=5,
+                    timeout=LOCAL_TIMEOUT_SECONDS,
                 )
     except Exception:
         pass

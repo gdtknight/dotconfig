@@ -17,7 +17,7 @@
           {
             "type": "command",
             "command": "python3 \"${HOME}/.gemini/config/hooks/hook.py\" post-tool",
-            "timeout": 10000
+            "timeout": 15000
           }
         ]
       }
