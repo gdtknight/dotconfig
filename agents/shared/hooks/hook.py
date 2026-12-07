@@ -85,7 +85,6 @@ CRITICAL_HOME_TARGETS = {
 }
 
 _SUDO_ARG_FLAGS = {"-u", "-g", "-C", "-h", "-p", "-r", "-t", "-T", "-U"}
-_ENV_ARG_FLAGS = {"-u", "-C", "-S"}
 _GIT_ARG_FLAGS = {
     "-C",
     "-c",
@@ -145,15 +144,30 @@ def _unwrap_sudo(tokens: list[str]) -> list[str]:
     return tokens[i:]
 
 
-def _unwrap_env(tokens: list[str]) -> list[str]:
+def _unwrap_env(tokens: list[str]) -> list[list[str]]:
     i = 1
     while i < len(tokens):
         arg = tokens[i]
         if arg == "--":
-            return tokens[i + 1 :]
-        if arg in _ENV_ARG_FLAGS:
+            i += 1
+            break
+        if arg in ("-u", "-C"):
             i += 2
             continue
+        if arg in ("-S", "--split-string") and i + 1 < len(tokens):
+            split_str = tokens[i + 1]
+            tail = tokens[i + 2 :]
+            subs, _ = _split_subcommands(split_str)
+            if subs and tail:
+                subs[-1].extend(tail)
+            return subs if subs else ([tail] if tail else [])
+        if arg.startswith("--split-string="):
+            split_str = arg.split("=", 1)[1]
+            tail = tokens[i + 1 :]
+            subs, _ = _split_subcommands(split_str)
+            if subs and tail:
+                subs[-1].extend(tail)
+            return subs if subs else ([tail] if tail else [])
         if arg.startswith("-"):
             i += 1
             continue
@@ -161,7 +175,7 @@ def _unwrap_env(tokens: list[str]) -> list[str]:
             i += 1
             continue
         break
-    return tokens[i:]
+    return [tokens[i:]] if i < len(tokens) else []
 
 
 def _unwrap_timeout(tokens: list[str]) -> list[str]:
@@ -199,6 +213,34 @@ def _unwrap_nice(tokens: list[str]) -> list[str]:
     return tokens[i:]
 
 
+def _unwrap_simple_wrapper(tokens: list[str]) -> list[str]:
+    i = 1
+    while i < len(tokens) and tokens[i].startswith("-"):
+        if tokens[i] == "--":
+            i += 1
+            break
+        i += 1
+    return tokens[i:]
+
+
+def _unwrap_shell_c(tokens: list[str], depth: int) -> list[list[str]] | None:
+    base = os.path.basename(tokens[0]).lstrip("\\")
+    if base not in ("sh", "bash", "zsh", "dash"):
+        return None
+    for idx, arg in enumerate(tokens[1:], start=1):
+        if arg == "--":
+            break
+        if arg == "-c" or re.match(r"^-[a-zA-Z]*c$", arg):
+            if idx + 1 >= len(tokens):
+                break
+            inner_subs, _ = _split_subcommands(tokens[idx + 1])
+            expanded: list[list[str]] = []
+            for sub in inner_subs:
+                expanded.extend(_unwrap_command(sub, depth + 1))
+            return expanded or [tokens]
+    return None
+
+
 def _unwrap_command(tokens: list[str], depth: int = 0) -> list[list[str]]:
     """sudo/env/nohup/sh -c 등 중첩 실행 래퍼를 재귀적으로 벗겨 실제 명령을 추출합니다."""
     if not tokens:
@@ -212,15 +254,17 @@ def _unwrap_command(tokens: list[str], depth: int = 0) -> list[list[str]]:
         if base == "sudo":
             cur = _unwrap_sudo(cur)
         elif base == "env":
-            cur = _unwrap_env(cur)
+            split_subs = _unwrap_env(cur)
+            if not split_subs:
+                return []
+            if len(split_subs) > 1 or split_subs[0] != cur[1:]:
+                expanded: list[list[str]] = []
+                for sub in split_subs:
+                    expanded.extend(_unwrap_command(sub, depth + 1))
+                return expanded
+            cur = split_subs[0]
         elif base in ("nohup", "time", "exec", "command"):
-            i = 1
-            while i < len(cur) and cur[i].startswith("-"):
-                if cur[i] == "--":
-                    i += 1
-                    break
-                i += 1
-            cur = cur[i:]
+            cur = _unwrap_simple_wrapper(cur)
         elif base == "nice":
             cur = _unwrap_nice(cur)
         elif base == "timeout":
@@ -231,21 +275,8 @@ def _unwrap_command(tokens: list[str], depth: int = 0) -> list[list[str]]:
     if not cur:
         return []
 
-    base = os.path.basename(cur[0]).lstrip("\\")
-    if base in ("sh", "bash", "zsh", "dash"):
-        for idx, arg in enumerate(cur[1:], start=1):
-            if arg == "--":
-                break
-            if arg == "-c" or re.match(r"^-[a-zA-Z]*c$", arg):
-                if idx + 1 < len(cur):
-                    inner_subs, _ = _split_subcommands(cur[idx + 1])
-                    expanded: list[list[str]] = []
-                    for sub in inner_subs:
-                        expanded.extend(_unwrap_command(sub, depth + 1))
-                    return expanded or [cur]
-                break
-
-    return [cur]
+    shell_expanded = _unwrap_shell_c(cur, depth)
+    return shell_expanded if shell_expanded is not None else [cur]
 
 
 def _normalize_target_path(target: str) -> tuple[str, bool]:
@@ -261,13 +292,21 @@ def _normalize_target_path(target: str) -> tuple[str, bool]:
     if clean.endswith("/*"):
         clean = clean[:-2] or "/"
 
+    home_dir = posixpath.normpath(os.path.expanduser("~"))
+    home_real = posixpath.normpath(os.path.realpath(home_dir))
+
+    if clean == "~" or clean.startswith("~/"):
+        clean = os.path.expanduser(clean)
+    elif clean.lower().startswith("$home/"):
+        clean = home_dir + "/" + clean[6:]
+    elif clean.lower().startswith("${home}/"):
+        clean = home_dir + "/" + clean[8:]
+
     if clean.startswith("/"):
         norm = posixpath.normpath(clean)
     else:
         norm = clean.rstrip("/") or "/"
 
-    home_dir = posixpath.normpath(os.path.expanduser("~"))
-    home_real = posixpath.normpath(os.path.realpath(home_dir))
     is_home = norm in (home_dir, home_real)
     return norm.lower(), is_home
 
@@ -314,41 +353,39 @@ def is_dangerous_rm(cmd: str) -> bool:
     return False
 
 
+def _parse_chmod_args(args: list[str]) -> tuple[bool, bool, list[str]]:
+    has_recursive = False
+    has_777 = False
+    targets: list[str] = []
+    after_double_dash = False
+
+    for arg in args:
+        if not after_double_dash and arg == "--":
+            after_double_dash = True
+            continue
+        if not after_double_dash and arg.startswith("-"):
+            if arg in ("-R", "-r", "--recursive") or re.match(r"^-[a-zA-Z]*R", arg):
+                has_recursive = True
+            continue
+        if arg in _CHMOD_777_MODES:
+            has_777 = True
+            continue
+        if arg.strip("\"'`;"):
+            targets.append(arg)
+
+    return has_recursive, has_777, targets
+
+
 def is_dangerous_chmod(cmd: str) -> bool:
     """루트, 홈, 시스템 핵심 디렉터리 전체에 chmod -R 777/a+rwx를 부여하는 명령만 선별 차단합니다."""
     sub_cmds, _ = _split_subcommands(cmd)
     for sub in sub_cmds:
         for tokens in _unwrap_command(sub):
-            if not tokens:
+            if not tokens or os.path.basename(tokens[0]).lstrip("\\") != "chmod":
                 continue
-            if os.path.basename(tokens[0]).lstrip("\\") != "chmod":
-                continue
-
-            args = tokens[1:]
-            has_recursive = False
-            has_777 = False
-            targets: list[str] = []
-            after_double_dash = False
-
-            for arg in args:
-                if not after_double_dash and arg == "--":
-                    after_double_dash = True
-                    continue
-                if not after_double_dash and arg.startswith("-"):
-                    if arg in ("-R", "-r", "--recursive") or re.match(
-                        r"^-[a-zA-Z]*R", arg
-                    ):
-                        has_recursive = True
-                    continue
-                if arg in _CHMOD_777_MODES:
-                    has_777 = True
-                    continue
-                if arg.strip("\"'`;"):
-                    targets.append(arg)
-
+            has_recursive, has_777, targets = _parse_chmod_args(tokens[1:])
             if not (has_recursive and has_777):
                 continue
-
             for target in targets:
                 norm, is_home = _normalize_target_path(target)
                 if is_home or norm in CRITICAL_SYSTEM_DIRS:
@@ -374,43 +411,59 @@ def _extract_git_subcommand(args: list[str]) -> tuple[str, list[str]]:
     return "", []
 
 
+def _check_git_push(sub_args: list[str]) -> str | None:
+    positional_count = 0
+    after_double_dash = False
+    for arg in sub_args:
+        if not after_double_dash and arg == "--":
+            after_double_dash = True
+            continue
+        if not after_double_dash and arg.startswith("-"):
+            if arg == "--force" or re.match(r"^-[a-zA-Z]*f[a-zA-Z]*$", arg):
+                return "강제 푸시(git push --force)는 원격 히스토리를 덮어쓸 수 있어 차단됩니다."
+            continue
+        positional_count += 1
+        if positional_count >= 2 and arg.startswith("+"):
+            return "강제 푸시(+refspec)는 원격 히스토리를 덮어쓸 수 있어 차단됩니다."
+    return None
+
+
+def _check_git_clean(sub_args: list[str]) -> str | None:
+    for arg in sub_args:
+        if arg == "--":
+            break
+        if arg == "--force" or re.match(r"^-[a-zA-Z]*f", arg):
+            return "git clean -f 명령은 추적되지 않는 파일을 강제 삭제하므로 차단됩니다."
+    return None
+
+
+def _check_git_checkout(sub_args: list[str]) -> str | None:
+    after_double_dash = False
+    for arg in sub_args:
+        if not after_double_dash and arg == "--":
+            after_double_dash = True
+            continue
+        if not after_double_dash and (
+            arg == "--force" or re.match(r"^-[a-zA-Z]*f", arg)
+        ):
+            return "git checkout -f 명령은 수정사항을 되돌리므로 차단됩니다."
+        if arg == ".":
+            return "git checkout . 명령은 수정사항을 되돌리므로 차단됩니다."
+    return None
+
+
 def _check_git_command(args: list[str]) -> str | None:
     subcmd, sub_args = _extract_git_subcommand(args)
     if subcmd == "push":
-        positional_count = 0
-        after_double_dash = False
-        for arg in sub_args:
-            if not after_double_dash and arg == "--":
-                after_double_dash = True
-                continue
-            if not after_double_dash and arg.startswith("-"):
-                if arg == "--force" or re.match(r"^-[a-zA-Z]*f$", arg):
-                    return "강제 푸시(git push --force)는 원격 히스토리를 덮어쓸 수 있어 차단됩니다."
-                continue
-            positional_count += 1
-            if positional_count >= 2 and arg.startswith("+"):
-                return "강제 푸시(+refspec)는 원격 히스토리를 덮어쓸 수 있어 차단됩니다."
-    elif subcmd == "reset":
+        return _check_git_push(sub_args)
+    if subcmd == "reset":
         if "--hard" in sub_args:
             return "하드 리셋(git reset --hard)은 작업 내용을 영구 유실시킬 수 있어 차단됩니다."
-    elif subcmd == "clean":
-        for arg in sub_args:
-            if arg == "--":
-                break
-            if arg == "--force" or re.match(r"^-[a-zA-Z]*f", arg):
-                return "git clean -f 명령은 추적되지 않는 파일을 강제 삭제하므로 차단됩니다."
-    elif subcmd == "checkout":
-        after_double_dash = False
-        for arg in sub_args:
-            if not after_double_dash and arg == "--":
-                after_double_dash = True
-                continue
-            if not after_double_dash and (
-                arg == "--force" or re.match(r"^-[a-zA-Z]*f", arg)
-            ):
-                return "git checkout -f 명령은 수정사항을 되돌리므로 차단됩니다."
-            if arg == ".":
-                return "git checkout . 명령은 수정사항을 되돌리므로 차단됩니다."
+        return None
+    if subcmd == "clean":
+        return _check_git_clean(sub_args)
+    if subcmd == "checkout":
+        return _check_git_checkout(sub_args)
     return None
 
 
@@ -537,14 +590,65 @@ def _iter_write_contents(tool_args: dict):
                             yield val
 
 
+def _collect_command_tokens(cmd: str) -> list[str]:
+    sub_cmds, _ = _split_subcommands(cmd)
+    if not sub_cmds:
+        return re.split(r"\s+", cmd)
+    collected: list[str] = []
+    for sub in sub_cmds:
+        collected.extend(sub)
+        for unwrapped in _unwrap_command(sub):
+            collected.extend(unwrapped)
+    return collected
+
+
+def _check_command_tool(cmd: str) -> None:
+    danger_reason = check_dangerous_command(cmd)
+    if danger_reason:
+        deny(f"위험한 명령어 차단: {danger_reason} (명령: '{cmd[:80]}...')")
+
+    if is_dangerous_rm(cmd):
+        deny(
+            f"위험한 명령어 차단: 루트(/), 홈(~), 또는 시스템 핵심 디렉터리 전체 삭제 명령은 차단됩니다. (명령: '{cmd[:80]}...')"
+        )
+
+    if is_dangerous_chmod(cmd):
+        deny(
+            f"위험한 명령어 차단: 루트(/), 홈(~), 또는 시스템 핵심 디렉터리 전체에 777 권한 부여는 보안상 차단됩니다. (명령: '{cmd[:80]}...')"
+        )
+
+    for token in _collect_command_tokens(cmd):
+        for part in re.split(r"[\s=:<>\(\)\"',;]+", token):
+            if part and _is_sensitive_path(part):
+                deny(f"민감한 시크릿 파일 직접 접근 차단: '{part}'")
+
+    for pattern, secret_type in SECRET_PATTERNS:
+        if pattern.search(cmd):
+            deny(f"명령어 내 민감 정보({secret_type}) 노출 차단")
+
+
+def _check_file_path_tool(file_path: str) -> None:
+    norm_path = os.path.basename(file_path.strip("\"'"))
+    if _is_sensitive_path(file_path):
+        deny(
+            f"민감한 시크릿 파일({norm_path or file_path}) 접근 또는 수정 시도가 차단되었습니다."
+        )
+
+
+def _check_write_contents(tool_args: dict) -> None:
+    for content in _iter_write_contents(tool_args):
+        for pattern, secret_type in SECRET_PATTERNS:
+            if pattern.search(content):
+                deny(f"파일 작성 내용 내 민감 정보({secret_type}) 하드코딩 차단")
+
+
 def handle_pre_tool():
     payload, parse_error = parse_input()
     if parse_error or payload is None:
         deny(f"훅 입력 JSON 파싱 실패로 안전상 차단되었습니다: {parse_error}")
 
-    tool_name, tool_args = extract_tool_info(payload)
+    _, tool_args = extract_tool_info(payload)
 
-    # 1) 명령어 검사 (run_command, Bash, terminal 등)
     cmd = (
         tool_args.get("CommandLine")
         or tool_args.get("command")
@@ -552,39 +656,8 @@ def handle_pre_tool():
         or ""
     )
     if isinstance(cmd, str) and cmd:
-        # 위험 명령어 검사 (토큰 언래핑 기반)
-        danger_reason = check_dangerous_command(cmd)
-        if danger_reason:
-            deny(f"위험한 명령어 차단: {danger_reason} (명령: '{cmd[:80]}...')")
+        _check_command_tool(cmd)
 
-        # 파괴적 삭제(rm) 검사 (루트/홈/시스템 핵심 디렉터리 정밀 차단)
-        if is_dangerous_rm(cmd):
-            deny(
-                f"위험한 명령어 차단: 루트(/), 홈(~), 또는 시스템 핵심 디렉터리 전체 삭제 명령은 차단됩니다. (명령: '{cmd[:80]}...')"
-            )
-
-        # 파괴적 권한 변경(chmod 777) 검사
-        if is_dangerous_chmod(cmd):
-            deny(
-                f"위험한 명령어 차단: 루트(/), 홈(~), 또는 시스템 핵심 디렉터리 전체에 777 권한 부여는 보안상 차단됩니다. (명령: '{cmd[:80]}...')"
-            )
-
-        # 시크릿 파일 접근 검사 (cat .env, cat<.env, python -c 'open(".env")' 등)
-        sub_cmds, _ = _split_subcommands(cmd)
-        raw_tokens = [tok for sub in sub_cmds for tok in sub]
-        if not raw_tokens:
-            raw_tokens = re.split(r"\s+", cmd)
-        for token in raw_tokens:
-            for part in re.split(r"[=:<>\(\)\"',;]+", token):
-                if part and _is_sensitive_path(part):
-                    deny(f"민감한 시크릿 파일 직접 접근 차단: '{part}'")
-
-        # API 키 및 시크릿 누출 검사
-        for pattern, secret_type in SECRET_PATTERNS:
-            if pattern.search(cmd):
-                deny(f"명령어 내 민감 정보({secret_type}) 노출 차단")
-
-    # 2) 파일 도구 검사 (write_file, edit_file, read_file 등)
     file_path = (
         tool_args.get("Path")
         or tool_args.get("path")
@@ -593,19 +666,9 @@ def handle_pre_tool():
         or ""
     )
     if isinstance(file_path, str) and file_path:
-        norm_path = os.path.basename(file_path.strip("\"'"))
-        if _is_sensitive_path(file_path):
-            deny(
-                f"민감한 시크릿 파일({norm_path or file_path}) 접근 또는 수정 시도가 차단되었습니다."
-            )
+        _check_file_path_tool(file_path)
 
-    # 3) 파일 생성/수정 본문 내 시크릿 하드코딩 검사
-    for content in _iter_write_contents(tool_args):
-        for pattern, secret_type in SECRET_PATTERNS:
-            if pattern.search(content):
-                deny(f"파일 작성 내용 내 민감 정보({secret_type}) 하드코딩 차단")
-
-    # 정상 허용
+    _check_write_contents(tool_args)
     allow()
 
 
@@ -682,6 +745,66 @@ def handle_post_tool():
     sys.exit(0)
 
 
+def _build_docker_format_cmd(
+    docker_bin: str, file_dir: str, file_name: str, cmd_prefix: list[str]
+) -> list[str]:
+    container_target = f"/workspace/{file_name}"
+    docker_cmd = [
+        docker_bin,
+        "run",
+        "--rm",
+        "--network=none",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges",
+    ]
+    if hasattr(os, "getuid") and hasattr(os, "getgid"):
+        docker_cmd.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
+    docker_cmd.extend(
+        [
+            "-e",
+            "HOME=/tmp",
+            "-v",
+            f"{file_dir}:/workspace",
+            "-w",
+            "/workspace",
+            DOCKER_IMAGE,
+        ]
+    )
+    target_args = (
+        [container_target]
+        if cmd_prefix[0] == "google-java-format"
+        else ["--", container_target]
+    )
+    docker_cmd.extend(cmd_prefix + target_args)
+    return docker_cmd
+
+
+def _run_local_formatter(abs_path: str, ext: str, cmd_prefix: list[str]) -> None:
+    local_tool = cmd_prefix[0]
+    local_bin = shutil.which(local_tool)
+    if local_bin:
+        target_args = (
+            [abs_path] if local_tool == "google-java-format" else ["--", abs_path]
+        )
+        local_cmd = [local_bin] + cmd_prefix[1:] + target_args
+        subprocess.run(
+            local_cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=LOCAL_TIMEOUT_SECONDS,
+        )
+        return
+    if ext == ".py":
+        black_bin = shutil.which("black")
+        if black_bin:
+            subprocess.run(
+                [black_bin, "-q", "--", abs_path],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=LOCAL_TIMEOUT_SECONDS,
+            )
+
+
 def format_file(file_path: str):
     """단발성 Docker 컨테이너(docker run --rm) 기반 포매터 실행 (실패 시 로컬 폴백)"""
     # Obsidian Excalidraw(.excalidraw.md)는 %% 주석·JSON 블록이 Prettier에 의해 손상되므로 자동 포매팅 제외
@@ -702,40 +825,14 @@ def format_file(file_path: str):
     file_name = os.path.basename(abs_path)
     if os.path.commonpath([file_dir, abs_path]) != file_dir:
         return
-    container_target = f"/workspace/{file_name}"
 
     # 1) Docker 단발성 컨테이너 실행 시도 (무네트워크·최소권한·비루트·단일 디렉터리 마운트)
     docker_bin = shutil.which("docker")
     if docker_bin:
         try:
-            docker_cmd = [
-                docker_bin,
-                "run",
-                "--rm",
-                "--network=none",
-                "--cap-drop=ALL",
-                "--security-opt=no-new-privileges",
-            ]
-            if hasattr(os, "getuid") and hasattr(os, "getgid"):
-                docker_cmd.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
-            docker_cmd.extend(
-                [
-                    "-e",
-                    "HOME=/tmp",
-                    "-v",
-                    f"{file_dir}:/workspace",
-                    "-w",
-                    "/workspace",
-                    DOCKER_IMAGE,
-                ]
+            docker_cmd = _build_docker_format_cmd(
+                docker_bin, file_dir, file_name, cmd_prefix
             )
-            target_args = (
-                [container_target]
-                if cmd_prefix[0] == "google-java-format"
-                else ["--", container_target]
-            )
-            docker_cmd.extend(cmd_prefix + target_args)
-
             res = subprocess.run(
                 docker_cmd,
                 stdout=subprocess.DEVNULL,
@@ -749,31 +846,7 @@ def format_file(file_path: str):
 
     # 2) Docker 미가동 또는 실패 시 로컬 포매터 폴백
     try:
-        local_tool = cmd_prefix[0]
-        local_bin = shutil.which(local_tool)
-        if local_bin:
-            target_args = (
-                [abs_path]
-                if local_tool == "google-java-format"
-                else ["--", abs_path]
-            )
-            local_cmd = [local_bin] + cmd_prefix[1:] + target_args
-            subprocess.run(
-                local_cmd,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=LOCAL_TIMEOUT_SECONDS,
-            )
-        elif ext == ".py":
-            # Python: ruff 없으면 black 시도
-            black_bin = shutil.which("black")
-            if black_bin:
-                subprocess.run(
-                    [black_bin, "-q", "--", abs_path],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=LOCAL_TIMEOUT_SECONDS,
-                )
+        _run_local_formatter(abs_path, ext, cmd_prefix)
     except Exception:
         pass
 

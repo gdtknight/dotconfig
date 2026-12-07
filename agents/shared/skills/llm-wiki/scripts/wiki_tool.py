@@ -161,8 +161,6 @@ def _build_resolver(
         base_no_md = path.stem
 
         candidates = [rel, rel_no_md, path.name, base_no_md]
-        if rel.endswith(".excalidraw.md"):
-            candidates.extend([rel[:-3], path.name[:-3]])
 
         for key in candidates:
             _register_lookup_key(lookup, ambiguous, seen_collisions, root, key, path)
