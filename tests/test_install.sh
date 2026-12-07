@@ -90,7 +90,7 @@ for t in "" "." ".." "../x" 'v1$(id)' "v1.0?a=b"; do
   assert_fail "invalid release tag '$t'" is_valid_release_tag "$t"
 done
 
-# 5. format_sh_single_quoted
+# 5. format_sh_single_quoted & load_git_accounts_env (non-executing)
 for sample in "plain" "Hong Gildong" "O'Reilly" 'a$(touch '"${TEST_TMP}"'/pwn)b' 'x`id`y'; do
   quoted="$(format_sh_single_quoted "$sample")"
   eval "roundtrip=${quoted}"
@@ -102,7 +102,31 @@ else
   pass
 fi
 
+ENV_SAMPLE="${TEST_TMP}/git-accounts.env"
+cat > "$ENV_SAMPLE" << EOF
+# comment
+ACCOUNT1_USER=$(format_sh_single_quoted "gdtknight")
+ACCOUNT1_NAME=$(format_sh_single_quoted "O'Reilly")
+ACCOUNT1_EMAIL=$(format_sh_single_quoted 'a$(touch '"${TEST_TMP}"'/pwn_env)@example.com')
+ACCOUNT2_USER=$(format_sh_single_quoted "work")
+ACCOUNT2_NAME=$(format_sh_single_quoted 'Work `id` User')
+ACCOUNT2_EMAIL=$(format_sh_single_quoted "work@example.com")
+IGNORED_VAR=$(format_sh_single_quoted "should_ignore")
+EOF
+load_git_accounts_env "$ENV_SAMPLE"
+assert_eq "gdtknight" "$ACCOUNT1_USER" "load_git_accounts_env user1"
+assert_eq "O'Reilly" "$ACCOUNT1_NAME" "load_git_accounts_env single quote unescape"
+assert_eq 'a$(touch '"${TEST_TMP}"'/pwn_env)@example.com' "$ACCOUNT1_EMAIL" "load_git_accounts_env command sub literal"
+assert_eq 'Work `id` User' "$ACCOUNT2_NAME" "load_git_accounts_env backtick literal"
+if [ -e "${TEST_TMP}/pwn_env" ]; then
+  fail "load_git_accounts_env executed injected command"
+else
+  pass
+fi
+
 # 6. modules_need_sudo
+MODULES=()
+assert_fail "modules_need_sudo empty array" modules_need_sudo
 for m in all packages brew zsh; do
   MODULES=("$m")
   assert_ok "modules_need_sudo '$m'" modules_need_sudo
@@ -175,10 +199,17 @@ run_verify_with_require() {
   DOTCONFIG_REQUIRE_CHECKSUM="$1" verify_github_release_archive "$2" "$3" "$4" "$5" "$6"
 }
 
-assert_ok "missing checksum allowed by default" \
+assert_fail "missing checksum fails by default (fail-closed)" \
+  verify_github_release_archive "$SAMPLE_ARCHIVE" "owner/repo" "v1.0.0" "missing.tar.gz" "file://${MANIFEST_FILE}"
+assert_ok "missing checksum allowed when DOTCONFIG_REQUIRE_CHECKSUM=0" \
   run_verify_with_require 0 "$SAMPLE_ARCHIVE" "owner/repo" "v1.0.0" "missing.tar.gz" "file://${MANIFEST_FILE}"
 assert_fail "missing checksum fails when DOTCONFIG_REQUIRE_CHECKSUM=1" \
   run_verify_with_require 1 "$SAMPLE_ARCHIVE" "owner/repo" "v1.0.0" "missing.tar.gz" "file://${MANIFEST_FILE}"
+
+# 11. has_control_chars in validate_git_accounts
+ACCOUNT1_USER="gdtknight"; ACCOUNT1_NAME=$'Bad\nName'; ACCOUNT1_EMAIL="a@example.com"
+ACCOUNT2_USER=""; ACCOUNT2_NAME=""; ACCOUNT2_EMAIL=""
+assert_fail "validate_git_accounts rejects newline in name1" validate_git_accounts "test.env"
 
 echo "Unit test summary: ${PASS_COUNT} passed, ${FAIL_COUNT} failed"
 [ "$FAIL_COUNT" -eq 0 ]
