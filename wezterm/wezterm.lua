@@ -72,10 +72,10 @@ else
 	config.font_size = 12.0
 end
 
--- 폰트 (영문/아이콘: ComicShannsMono, 한글 고정폭 폴백: D2KodingLigature)
+-- 폰트 (영문/아이콘: ComicShannsMono, 한글 고정폭 폴백: D2CodingLigature)
 config.font = wezterm.font_with_fallback({
 	"ComicShannsMono Nerd Font",
-	"D2KodingLigature Nerd Font",
+	"D2CodingLigature Nerd Font",
 })
 
 -- 키바인딩 (터미널 앱·AI CLI 입력 충돌 방지 및 멀티라인 지원)

@@ -28,7 +28,14 @@ local function get_workspaces()
 	table.insert(workspaces, {
 		name = "no-vault",
 		path = function()
-			return assert(vim.fs.dirname(vim.api.nvim_buf_get_name(0)))
+			local buf_name = vim.api.nvim_buf_get_name(0)
+			if buf_name ~= "" then
+				local dir = vim.fs.dirname(buf_name)
+				if dir then
+					return dir
+				end
+			end
+			return (vim.uv or vim.loop).cwd() or vim.fn.getcwd()
 		end,
 		notes_subdir = vim.NIL,
 		new_notes_location = "current_dir",

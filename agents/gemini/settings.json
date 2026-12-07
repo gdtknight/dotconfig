@@ -38,17 +38,5 @@
     "auth": {
       "selectedType": "oauth-personal"
     }
-  },
-  "mcpServers": {
-    "GitKraken": {
-      "args": [
-        "mcp",
-        "--host=gemini",
-        "--source=gitlens",
-        "--scheme=antigravity-ide"
-      ],
-      "command": "/Users/yong/Library/Application Support/Antigravity IDE/User/globalStorage/eamodio.gitlens/gk",
-      "type": "stdio"
-    }
   }
 }

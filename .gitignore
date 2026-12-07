@@ -339,4 +339,7 @@ hs_err_pid*
 .zshrc.local
 git-accounts.env
 .devcontainer/
+.ruff_cache/
+__pycache__/
+*.py[cod]
 

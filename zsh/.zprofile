@@ -11,9 +11,9 @@ export PATH="$PATH:$HOME/Library/Application Support/JetBrains/Toolbox/scripts"
 if [ -x "/opt/homebrew/bin/brew" ]; then
   eval "$(/opt/homebrew/bin/brew shellenv zsh)"
 elif [ -x "$HOME/.linuxbrew/bin/brew" ]; then
-  eval "$($HOME/.linuxbrew/bin/brew shellenv zsh)"
+  eval "$("$HOME/.linuxbrew/bin/brew" shellenv zsh)"
 elif [ -x "$HOME/goinfre/.linuxbrew/bin/brew" ]; then
-  eval "$($HOME/goinfre/.linuxbrew/bin/brew shellenv zsh)"
+  eval "$("$HOME/goinfre/.linuxbrew/bin/brew" shellenv zsh)"
 elif [ -x "/home/linuxbrew/.linuxbrew/bin/brew" ]; then
   eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv zsh)"
 fi
