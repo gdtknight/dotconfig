@@ -61,6 +61,31 @@ user_in_sudo_group() {
   [ ! -d "${HOME}/goinfre" ] && id -nG 2>/dev/null | tr ' ' '\n' | grep -qxE 'sudo|wheel|admin'
 }
 
+find_brew_bin() {
+  if command -v brew >/dev/null 2>&1; then
+    echo "brew"
+    return 0
+  fi
+
+  local candidate
+  for candidate in /opt/homebrew/bin/brew /usr/local/bin/brew; do
+    if [ -x "$candidate" ]; then
+      echo "$candidate"
+      return 0
+    fi
+  done
+
+  if [ "$IS_LINUX" = true ]; then
+    for candidate in "${HOME}/.linuxbrew/bin/brew" "${HOME}/goinfre/.linuxbrew/bin/brew" /home/linuxbrew/.linuxbrew/bin/brew; do
+      if [ -x "$candidate" ]; then
+        echo "$candidate"
+        return 0
+      fi
+    done
+  fi
+  return 1
+}
+
 # If executed directly from web (outside a valid dotconfig git repo)
 if [ "${DOTCONFIG_INSTALL_SOURCE_ONLY:-0}" != "1" ] && { [ -z "$REPO_DIR" ] || [ ! -d "${REPO_DIR}/.git" ] || [ ! -f "${REPO_DIR}/git/.gitconfig" ]; }; then
   echo -e "${COLOR_BLUE}================================================================================${COLOR_RESET}"
@@ -79,23 +104,17 @@ if [ "${DOTCONFIG_INSTALL_SOURCE_ONLY:-0}" != "1" ] && { [ -z "$REPO_DIR" ] || [
 
     # 2. Check & Bootstrap Homebrew on macOS
     local_brew=""
-    if command -v brew >/dev/null 2>&1; then
-      local_brew="brew"
-    elif [ -x "/opt/homebrew/bin/brew" ]; then
-      local_brew="/opt/homebrew/bin/brew"
-      eval "$(/opt/homebrew/bin/brew shellenv)"
-    elif [ -x "/usr/local/bin/brew" ]; then
-      local_brew="/usr/local/bin/brew"
-      eval "$(/usr/local/bin/brew shellenv)"
+    local_brew="$(find_brew_bin || true)"
+    if [ -n "$local_brew" ] && [ "$local_brew" != "brew" ]; then
+      eval "$("$local_brew" shellenv)"
     fi
 
     if [ -z "$local_brew" ]; then
       log_info "Homebrew not detected. Installing Homebrew..."
       /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-      if [ -x "/opt/homebrew/bin/brew" ]; then
-        eval "$(/opt/homebrew/bin/brew shellenv)"
-      elif [ -x "/usr/local/bin/brew" ]; then
-        eval "$(/usr/local/bin/brew shellenv)"
+      local_brew="$(find_brew_bin || true)"
+      if [ -n "$local_brew" ] && [ "$local_brew" != "brew" ]; then
+        eval "$("$local_brew" shellenv)"
       fi
     fi
   fi
@@ -246,6 +265,41 @@ validate_override_flags() {
   fi
 }
 
+resolve_linux_sudo() {
+  local need_sudo="$1"
+
+  if [ "$PRIVILEGE_OVERRIDE" = "rootless" ]; then
+    HAS_SUDO=false
+    SUDO_CMD=""
+    return 0
+  fi
+  if [ "$(id -u)" -eq 0 ]; then
+    HAS_SUDO=true
+    SUDO_CMD=""
+    return 0
+  fi
+  command -v sudo >/dev/null 2>&1 || return 0
+
+  if sudo -n true 2>/dev/null; then
+    HAS_SUDO=true
+    SUDO_CMD="sudo"
+  elif [ "$PRIVILEGE_OVERRIDE" = "apt" ]; then
+    if [ "$DRY_RUN" = true ] || [ "$need_sudo" = false ] || { can_prompt_tty && sudo -v; }; then
+      HAS_SUDO=true
+      SUDO_CMD="sudo"
+    else
+      log_warn "--use-apt requested, but sudo privileges are unavailable; falling back to rootless mode."
+      HAS_SUDO=false
+      SUDO_CMD=""
+    fi
+  elif user_in_sudo_group; then
+    if [ "$DRY_RUN" = true ] || { [ "$need_sudo" = true ] && can_prompt_tty && sudo -v; }; then
+      HAS_SUDO=true
+      SUDO_CMD="sudo"
+    fi
+  fi
+}
+
 detect_linux_privileges() {
   [ "$IS_LINUX" = true ] || return 0
 
@@ -261,32 +315,7 @@ detect_linux_privileges() {
     IS_DEBIAN_LIKE=true
   fi
 
-  if [ "$PRIVILEGE_OVERRIDE" = "rootless" ]; then
-    HAS_SUDO=false
-    SUDO_CMD=""
-  elif [ "$(id -u)" -eq 0 ]; then
-    HAS_SUDO=true
-    SUDO_CMD=""
-  elif command -v sudo >/dev/null 2>&1; then
-    if sudo -n true 2>/dev/null; then
-      HAS_SUDO=true
-      SUDO_CMD="sudo"
-    elif [ "$PRIVILEGE_OVERRIDE" = "apt" ]; then
-      if [ "$DRY_RUN" = true ] || [ "$need_sudo" = false ] || { can_prompt_tty && sudo -v; }; then
-        HAS_SUDO=true
-        SUDO_CMD="sudo"
-      else
-        log_warn "--use-apt requested, but sudo privileges are unavailable; falling back to rootless mode."
-        HAS_SUDO=false
-        SUDO_CMD=""
-      fi
-    elif user_in_sudo_group; then
-      if [ "$DRY_RUN" = true ] || { [ "$need_sudo" = true ] && can_prompt_tty && sudo -v; }; then
-        HAS_SUDO=true
-        SUDO_CMD="sudo"
-      fi
-    fi
-  fi
+  resolve_linux_sudo "$need_sudo"
 
   if [ "$HAS_SUDO" = true ] && [ "$IS_DEBIAN_LIKE" = true ]; then
     USE_APT=true
@@ -460,6 +489,102 @@ sync_shared_mcp() {
   fi
 }
 
+cleanup_stale_skill_symlinks() {
+  local skill_entry
+  for skill_entry in "${HOME}/.claude/skills"/* "${HOME}/.gemini/config/skills"/* "${HOME}/.codex/skills"/*; do
+    if [ -L "$skill_entry" ] && [ ! -e "$skill_entry" ]; then
+      if [ "$DRY_RUN" = true ]; then
+        log_dry "Remove broken skill dir symlink: $skill_entry"
+      else
+        rm -f "$skill_entry"
+        log_ok "Removed stale skill dir symlink: $skill_entry"
+      fi
+    fi
+  done
+
+  local skill_file
+  for skill_file in "${HOME}/.gemini/config/skills"/*/SKILL.md "${HOME}/.codex/skills"/*/SKILL.md; do
+    if [ -L "$skill_file" ] && [ ! -e "$skill_file" ]; then
+      if [ "$DRY_RUN" = true ]; then
+        log_dry "Remove broken skill symlink: $skill_file"
+      else
+        rm -f "$skill_file"
+        rmdir "$(dirname "$skill_file")" 2>/dev/null || true
+        log_ok "Removed stale skill symlink: $skill_file"
+      fi
+    fi
+  done
+}
+
+link_agent_skills() {
+  local agent_md
+  local agent_name
+  for agent_md in "${REPO_DIR}/agents/shared/agents"/*.md; do
+    if [ -f "$agent_md" ]; then
+      agent_name="$(basename "$agent_md" .md)"
+      link_target "$agent_md" "${HOME}/.gemini/config/skills/${agent_name}/SKILL.md"
+      link_target "$agent_md" "${HOME}/.codex/skills/${agent_name}/SKILL.md"
+    fi
+  done
+
+  local skill_dir
+  local skill_name
+  if [ -d "${REPO_DIR}/agents/shared/skills" ]; then
+    for skill_dir in "${REPO_DIR}/agents/shared/skills"/*; do
+      if [ -d "$skill_dir" ]; then
+        skill_name="$(basename "$skill_dir")"
+        link_target "$skill_dir" "${HOME}/.claude/skills/${skill_name}"
+        link_target "$skill_dir" "${HOME}/.gemini/config/skills/${skill_name}"
+        link_target "$skill_dir" "${HOME}/.codex/skills/${skill_name}"
+      fi
+    done
+  fi
+}
+
+install_agent_cli_if_missing() {
+  local display_name="$1"
+  local bin_name="$2"
+  local install_url="$3"
+  local shell_cmd="$4"
+
+  if command -v "$bin_name" >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/${bin_name}" ]; then
+    log_ok "${display_name} (${bin_name}) is installed"
+    return 0
+  fi
+
+  if [ "$DRY_RUN" = true ]; then
+    log_dry "Install ${display_name} via: curl -fsSL ${install_url} | ${shell_cmd}"
+    return 0
+  fi
+
+  log_info "Installing ${display_name} (${bin_name})..."
+  local install_ok=false
+  case "$shell_cmd" in
+    bash)
+      curl -fsSL "$install_url" | bash && install_ok=true
+      ;;
+    sh)
+      curl -fsSL "$install_url" | sh && install_ok=true
+      ;;
+  esac
+  if [ "$install_ok" = true ]; then
+    log_ok "Installed ${display_name} (${bin_name})"
+  else
+    log_warn "Failed to install ${display_name} (${bin_name}); continuing."
+  fi
+}
+
+install_agent_clis() {
+  if [ "$SKIP_AGENTS_CLI" = true ]; then
+    log_info "Skipping Agent CLI downloads (--skip-agents-cli)."
+    return 0
+  fi
+
+  install_agent_cli_if_missing "Antigravity CLI" "agy" "https://antigravity.google/cli/install.sh" "bash"
+  install_agent_cli_if_missing "Claude CLI" "claude" "https://claude.ai/install.sh" "bash"
+  install_agent_cli_if_missing "Codex CLI" "codex" "https://chatgpt.com/codex/install.sh" "sh"
+}
+
 link_agents() {
   log_info "Configuring Agents (Claude, Gemini, Codex)..."
 
@@ -498,110 +623,9 @@ link_agents() {
   link_target "${REPO_DIR}/agents/codex/agents" "${HOME}/.codex/agents"
   link_target "${REPO_DIR}/agents/shared/hooks" "${HOME}/.codex/hooks"
 
-  # Clean up stale/dangling skill symlinks in Claude, Gemini, and Codex
-  local skill_entry
-  for skill_entry in "${HOME}/.claude/skills"/* "${HOME}/.gemini/config/skills"/* "${HOME}/.codex/skills"/*; do
-    if [ -L "$skill_entry" ] && [ ! -e "$skill_entry" ]; then
-      if [ "$DRY_RUN" = true ]; then
-        log_dry "Remove broken skill dir symlink: $skill_entry"
-      else
-        rm -f "$skill_entry"
-        log_ok "Removed stale skill dir symlink: $skill_entry"
-      fi
-    fi
-  done
-
-  local skill_file
-  for skill_file in "${HOME}/.gemini/config/skills"/*/SKILL.md "${HOME}/.codex/skills"/*/SKILL.md; do
-    if [ -L "$skill_file" ] && [ ! -e "$skill_file" ]; then
-      if [ "$DRY_RUN" = true ]; then
-        log_dry "Remove broken skill symlink: $skill_file"
-      else
-        rm -f "$skill_file"
-        rmdir "$(dirname "$skill_file")" 2>/dev/null || true
-        log_ok "Removed stale skill symlink: $skill_file"
-      fi
-    fi
-  done
-
-  # Link shared agent markdowns as Skills for Gemini and Codex
-  local agent_md
-  local agent_name
-  for agent_md in "${REPO_DIR}/agents/shared/agents"/*.md; do
-    if [ -f "$agent_md" ]; then
-      agent_name="$(basename "$agent_md" .md)"
-      link_target "$agent_md" "${HOME}/.gemini/config/skills/${agent_name}/SKILL.md"
-      link_target "$agent_md" "${HOME}/.codex/skills/${agent_name}/SKILL.md"
-    fi
-  done
-
-  # Link shared multi-file skills across Claude, Gemini, and Codex
-  local skill_dir
-  local skill_name
-  if [ -d "${REPO_DIR}/agents/shared/skills" ]; then
-    for skill_dir in "${REPO_DIR}/agents/shared/skills"/*; do
-      if [ -d "$skill_dir" ]; then
-        skill_name="$(basename "$skill_dir")"
-        link_target "$skill_dir" "${HOME}/.claude/skills/${skill_name}"
-        link_target "$skill_dir" "${HOME}/.gemini/config/skills/${skill_name}"
-        link_target "$skill_dir" "${HOME}/.codex/skills/${skill_name}"
-      fi
-    done
-  fi
-
-  if [ "$SKIP_AGENTS_CLI" = true ]; then
-    log_info "Skipping Agent CLI downloads (--skip-agents-cli)."
-    return 0
-  fi
-
-  # Ensure Agent CLIs (Antigravity, Claude, Codex) are installed
-  # 1) Antigravity CLI (agy)
-  if command -v agy >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/agy" ]; then
-    log_ok "Antigravity CLI (agy) is installed"
-  else
-    if [ "$DRY_RUN" = true ]; then
-      log_dry "Install Antigravity CLI via: curl -fsSL https://antigravity.google/cli/install.sh | bash"
-    else
-      log_info "Installing Antigravity CLI (agy)..."
-      if curl -fsSL https://antigravity.google/cli/install.sh | bash; then
-        log_ok "Installed Antigravity CLI (agy)"
-      else
-        log_warn "Failed to install Antigravity CLI (agy); continuing."
-      fi
-    fi
-  fi
-
-  # 2) Claude CLI (claude)
-  if command -v claude >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/claude" ]; then
-    log_ok "Claude CLI (claude) is installed"
-  else
-    if [ "$DRY_RUN" = true ]; then
-      log_dry "Install Claude CLI via: curl -fsSL https://claude.ai/install.sh | bash"
-    else
-      log_info "Installing Claude CLI (claude)..."
-      if curl -fsSL https://claude.ai/install.sh | bash; then
-        log_ok "Installed Claude CLI (claude)"
-      else
-        log_warn "Failed to install Claude CLI (claude); continuing."
-      fi
-    fi
-  fi
-
-  # 3) Codex CLI (codex)
-  if command -v codex >/dev/null 2>&1 || [ -x "${HOME}/.local/bin/codex" ]; then
-    log_ok "Codex CLI (codex) is installed"
-  else
-    if [ "$DRY_RUN" = true ]; then
-      log_dry "Install Codex CLI via: curl -fsSL https://chatgpt.com/codex/install.sh | sh"
-    else
-      log_info "Installing Codex CLI (codex)..."
-      if curl -fsSL https://chatgpt.com/codex/install.sh | sh; then
-        log_ok "Installed Codex CLI (codex)"
-      else
-        log_warn "Failed to install Codex CLI (codex); continuing."
-      fi
-    fi
-  fi
+  cleanup_stale_skill_symlinks
+  link_agent_skills
+  install_agent_clis
 }
 
 find_ide_cli() {
@@ -628,10 +652,6 @@ find_ide_cli() {
   elif [ -x "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code" ]; then
     echo "/Applications/Visual Studio Code.app/Contents/Resources/app/bin/code"
   fi
-}
-
-find_antigravity_cli() {
-  find_ide_cli
 }
 
 setup_goinfre_symlink() {
@@ -1584,13 +1604,7 @@ install_terminal_cask() {
   fi
 
   local brew_cmd=""
-  if command -v brew >/dev/null 2>&1; then
-    brew_cmd="brew"
-  elif [ -x "/opt/homebrew/bin/brew" ]; then
-    brew_cmd="/opt/homebrew/bin/brew"
-  elif [ -x "/usr/local/bin/brew" ]; then
-    brew_cmd="/usr/local/bin/brew"
-  fi
+  brew_cmd="$(find_brew_bin || true)"
 
   if [ -d "$app_path" ] || command -v "$bin_name" >/dev/null 2>&1 || { [ -n "$brew_cmd" ] && "$brew_cmd" list --cask "$cask_name" >/dev/null 2>&1; }; then
     log_ok "Terminal app (${cask_name}) is already installed."
@@ -2064,6 +2078,44 @@ install_ubuntu_apt_packages() {
   install_ubuntu_github_clis "$deb_arch" "$gnu_arch" "$nvim_arch"
 }
 
+install_homebrew_linux() {
+  if [ "$DRY_RUN" = true ]; then
+    if [ -d "${HOME}/goinfre" ]; then
+      log_dry "Install Homebrew (rootless) into ${HOME}/.linuxbrew (-> ${HOME}/goinfre/.linuxbrew)"
+    else
+      log_dry "Install Homebrew (rootless) into ${HOME}/.linuxbrew"
+    fi
+    log_dry "Run command: '${HOME}/.linuxbrew/bin/brew bundle --file=${REPO_DIR}/Brewfile'"
+    return 1
+  fi
+
+  log_info "Installing Homebrew into ${HOME}/.linuxbrew (no sudo required)..."
+  git clone https://github.com/Homebrew/brew "${HOME}/.linuxbrew/Homebrew"
+  mkdir -p "${HOME}/.linuxbrew/bin"
+  ln -sf ../Homebrew/bin/brew "${HOME}/.linuxbrew/bin/brew"
+  eval "$("${HOME}/.linuxbrew/bin/brew" shellenv)"
+  log_ok "Installed Homebrew at: ${HOME}/.linuxbrew"
+  brew_cmd="${HOME}/.linuxbrew/bin/brew"
+}
+
+install_homebrew_macos() {
+  if [ "$DRY_RUN" = true ]; then
+    log_dry "Install Homebrew via official macOS installer"
+    log_dry "Run command: 'brew bundle --file=${REPO_DIR}/Brewfile'"
+    return 1
+  fi
+
+  log_info "Installing Homebrew on macOS..."
+  /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+  local detected=""
+  detected="$(find_brew_bin || true)"
+  if [ -n "$detected" ] && [ "$detected" != "brew" ]; then
+    eval "$("$detected" shellenv)"
+  fi
+  log_ok "Installed Homebrew"
+  brew_cmd="$detected"
+}
+
 install_packages() {
   log_info "Checking package manager & Brewfile..."
 
@@ -2080,59 +2132,15 @@ install_packages() {
   fi
 
   local brew_cmd=""
-  if command -v brew >/dev/null 2>&1; then
-    brew_cmd="brew"
-  elif [ -x "/opt/homebrew/bin/brew" ]; then
-    brew_cmd="/opt/homebrew/bin/brew"
-  elif [ -x "/usr/local/bin/brew" ]; then
-    brew_cmd="/usr/local/bin/brew"
-  elif [ -x "$HOME/.linuxbrew/bin/brew" ]; then
-    brew_cmd="$HOME/.linuxbrew/bin/brew"
-  elif [ -x "$HOME/goinfre/.linuxbrew/bin/brew" ]; then
-    brew_cmd="$HOME/goinfre/.linuxbrew/bin/brew"
-  elif [ -x "/home/linuxbrew/.linuxbrew/bin/brew" ]; then
-    brew_cmd="/home/linuxbrew/.linuxbrew/bin/brew"
-  fi
+  brew_cmd="$(find_brew_bin || true)"
 
   # Auto-install Homebrew if not detected
   if [ -z "$brew_cmd" ]; then
     log_warn "Homebrew is not detected on this system."
     if [ "$IS_LINUX" = true ]; then
-      if [ "$DRY_RUN" = true ]; then
-        if [ -d "${HOME}/goinfre" ]; then
-          log_dry "Install Homebrew (rootless) into ${HOME}/.linuxbrew (-> ${HOME}/goinfre/.linuxbrew)"
-          log_dry "Run command: '${HOME}/.linuxbrew/bin/brew bundle --file=${REPO_DIR}/Brewfile'"
-        else
-          log_dry "Install Homebrew (rootless) into ${HOME}/.linuxbrew"
-          log_dry "Run command: '${HOME}/.linuxbrew/bin/brew bundle --file=${REPO_DIR}/Brewfile'"
-        fi
-        return 0
-      fi
-      log_info "Installing Homebrew into ${HOME}/.linuxbrew (no sudo required)..."
-      git clone https://github.com/Homebrew/brew "${HOME}/.linuxbrew/Homebrew"
-      mkdir -p "${HOME}/.linuxbrew/bin"
-      ln -sf ../Homebrew/bin/brew "${HOME}/.linuxbrew/bin/brew"
-      eval "$("${HOME}/.linuxbrew/bin/brew" shellenv)"
-      brew_cmd="${HOME}/.linuxbrew/bin/brew"
-      log_ok "Installed Homebrew at: ${HOME}/.linuxbrew"
+      install_homebrew_linux || return 0
     else
-      if [ "$DRY_RUN" = true ]; then
-        log_dry "Install Homebrew via official macOS installer"
-        log_dry "Run command: 'brew bundle --file=${REPO_DIR}/Brewfile'"
-        return 0
-      fi
-      log_info "Installing Homebrew on macOS..."
-      /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
-      if [ -x "/opt/homebrew/bin/brew" ]; then
-        eval "$(/opt/homebrew/bin/brew shellenv)"
-        brew_cmd="/opt/homebrew/bin/brew"
-      elif [ -x "/usr/local/bin/brew" ]; then
-        eval "$(/usr/local/bin/brew shellenv)"
-        brew_cmd="/usr/local/bin/brew"
-      elif command -v brew >/dev/null 2>&1; then
-        brew_cmd="brew"
-      fi
-      log_ok "Installed Homebrew"
+      install_homebrew_macos || return 0
     fi
   fi
 
