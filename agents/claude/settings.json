@@ -33,7 +33,7 @@
           {
             "type": "command",
             "command": "python3 \"${HOME}/.claude/hooks/hook.py\" post-tool",
-            "timeout": 10
+            "timeout": 15
           }
         ]
       }
