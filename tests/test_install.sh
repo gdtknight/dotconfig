@@ -94,6 +94,7 @@ done
 for sample in "plain" "Hong Gildong" "O'Reilly" 'a$(touch '"${TEST_TMP}"'/pwn)b' 'x`id`y'; do
   quoted="$(format_sh_single_quoted "$sample")"
   eval "roundtrip=${quoted}"
+  # shellcheck disable=SC2154
   assert_eq "$sample" "$roundtrip" "format_sh_single_quoted roundtrip"
 done
 if [ -e "${TEST_TMP}/pwn" ]; then

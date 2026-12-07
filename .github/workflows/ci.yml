@@ -77,7 +77,7 @@ jobs:
         run: python3 agents/shared/sync_mcp.py --dry-run
 
       - name: Lint shell scripts with ShellCheck
-        run: shellcheck -S warning install.sh tests/test_install.sh docker/formatter/build.sh
+        run: shellcheck -x -S warning install.sh tests/test_install.sh docker/formatter/build.sh
 
       - name: Verify AGENTS.md symlink
         run: |

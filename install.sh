@@ -17,7 +17,6 @@ COLOR_GREEN="\033[32m"
 COLOR_YELLOW="\033[33m"
 COLOR_BLUE="\033[34m"
 COLOR_RED="\033[31m"
-COLOR_GRAY="\033[90m"
 
 # OS & Architecture Detection
 OS="$(uname -s)"
@@ -48,9 +47,9 @@ read_prompt() {
   local prompt="$1"
   local var_name="$2"
   if [ -c /dev/tty ]; then
-    read -r -p "$prompt" "$var_name" < /dev/tty
+    read -r -p "$prompt" "${var_name?}" < /dev/tty
   else
-    read -r -p "$prompt" "$var_name"
+    read -r -p "$prompt" "${var_name?}"
   fi
 }
 
@@ -1186,10 +1185,15 @@ EOF
   git config --file "$local_gitconfig" user.name "$ACCOUNT1_NAME"
   git config --file "$local_gitconfig" user.email "$ACCOUNT1_EMAIL"
   git config --file "$local_gitconfig" user.signingkey "${ssh_dir}/id_ed25519_${ACCOUNT1_USER}.pub"
+  # Literal '~/' is intentional: Git expands tilde in includeIf.path at runtime
+  # shellcheck disable=SC2088
   git config --file "$local_gitconfig" "includeIf.gitdir:~/.dotconfig/.path" "~/.gitconfig-${ACCOUNT1_USER}"
+  # shellcheck disable=SC2088
   git config --file "$local_gitconfig" "includeIf.gitdir:~/Projects/${ACCOUNT1_USER}/.path" "~/.gitconfig-${ACCOUNT1_USER}"
+  # shellcheck disable=SC2088
   git config --file "$local_gitconfig" "includeIf.gitdir:~/dev/.path" "~/.gitconfig-${ACCOUNT1_USER}"
   if [ -n "$ACCOUNT2_USER" ]; then
+    # shellcheck disable=SC2088
     git config --file "$local_gitconfig" "includeIf.gitdir:~/Projects/${ACCOUNT2_USER}/.path" "~/.gitconfig-${ACCOUNT2_USER}"
   fi
   log_ok "Configured: ${local_gitconfig}"
