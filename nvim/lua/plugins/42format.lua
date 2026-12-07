@@ -1,12 +1,16 @@
 -- Variables to store the original settings
 local M = {}
 
--- Original settings
-local original_settings = {
-  expandtab = vim.o.expandtab,
-  tabstop = vim.o.tabstop,
-  shiftwidth = vim.o.shiftwidth,
-}
+local function get_original_settings()
+  if not vim.b._format42_original then
+    vim.b._format42_original = {
+      expandtab = vim.bo.expandtab,
+      tabstop = vim.bo.tabstop,
+      shiftwidth = vim.bo.shiftwidth,
+    }
+  end
+  return vim.b._format42_original
+end
 
 -- Alternate settings
 local alternate_settings = {
@@ -22,37 +26,38 @@ local function settings_match(original, current)
 end
 
 local function toggle_indent_settings()
+  local original_settings = get_original_settings()
   local current_settings = {
-    expandtab = vim.o.expandtab,
-    tabstop = vim.o.tabstop,
-    shiftwidth = vim.o.shiftwidth,
+    expandtab = vim.bo.expandtab,
+    tabstop = vim.bo.tabstop,
+    shiftwidth = vim.bo.shiftwidth,
   }
 
   local status_string = "42format "
   if settings_match(original_settings, current_settings) then
     -- Switch to alternate settings
-    vim.o.expandtab = alternate_settings.expandtab
-    vim.o.tabstop = alternate_settings.tabstop
-    vim.o.shiftwidth = alternate_settings.shiftwidth
+    vim.bo.expandtab = alternate_settings.expandtab
+    vim.bo.tabstop = alternate_settings.tabstop
+    vim.bo.shiftwidth = alternate_settings.shiftwidth
     status_string = status_string
       .. "on - expandtab: "
-      .. tostring(vim.o.expandtab)
+      .. tostring(vim.bo.expandtab)
       .. ", tabstop: "
-      .. vim.o.tabstop
+      .. vim.bo.tabstop
       .. ", shiftwidth: "
-      .. vim.o.shiftwidth
+      .. vim.bo.shiftwidth
   else
     -- Switch back to original settings
-    vim.o.expandtab = original_settings.expandtab
-    vim.o.tabstop = original_settings.tabstop
-    vim.o.shiftwidth = original_settings.shiftwidth
+    vim.bo.expandtab = original_settings.expandtab
+    vim.bo.tabstop = original_settings.tabstop
+    vim.bo.shiftwidth = original_settings.shiftwidth
     status_string = status_string
       .. "off - expandtab: "
-      .. tostring(vim.o.expandtab)
+      .. tostring(vim.bo.expandtab)
       .. ", tabstop: "
-      .. vim.o.tabstop
+      .. vim.bo.tabstop
       .. ", shiftwidth: "
-      .. vim.o.shiftwidth
+      .. vim.bo.shiftwidth
   end
 
   print(status_string)

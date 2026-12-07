@@ -79,11 +79,12 @@ local function get_ascii(n)
 end
 
 local function textline(left, right)
-	local _left = string.sub(left, 1, config.length - config.margin * 2 - #right)
+	local _left = string.sub(left, 1, math.max(0, config.length - config.margin * 2 - #right))
+	local pad = math.max(0, config.length - config.margin * 2 - #_left - #right)
 	return config.start
 		.. string.rep(" ", config.margin - #config.start)
 		.. _left
-		.. string.rep(" ", config.length - config.margin * 2 - #left - #right)
+		.. string.rep(" ", pad)
 		.. right
 		.. string.rep(" ", config.margin - #config.finish)
 		.. config.finish
@@ -122,7 +123,8 @@ end
 
 local function update_header()
 	get_filetype()
-	if vim.fn.getline(9):match(config.start .. string.rep(" ", config.margin - #config.start) .. "Updated: ") then
+	local prefix = config.start .. string.rep(" ", config.margin - #config.start) .. "Updated: "
+	if vim.fn.getline(9):find(prefix, 1, true) then
 		if vim.bo.modified then
 			vim.fn.setline(9, line(9))
 		end
@@ -142,7 +144,9 @@ vim.api.nvim_create_user_command("Stdheader", stdheader, {})
 vim.api.nvim_set_keymap("n", "<F2>", ":Stdheader<CR>", { noremap = true, silent = true })
 vim.api.nvim_create_autocmd("BufWritePre", {
 	pattern = "*",
-	callback = update_header,
+	callback = function()
+		update_header()
+	end,
 })
 
 return M

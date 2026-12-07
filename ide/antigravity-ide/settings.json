@@ -616,8 +616,8 @@
   // 7. 기타 확장 프로그램 및 보안 (Extensions, Security & Misc)
   // ===========================================================================
   //#region [Extensions & Security]
-  // 로컬 파일 프로토콜(file://) 링크 클릭 시 열기 여부 확인 프롬프트 생략
-  "security.promptForLocalFileProtocolHandling": false,
+  // 로컬 파일 프로토콜(file://) 링크 클릭 시 열기 여부 확인 프롬프트 표시 (신뢰되지 않은 문서 보호)
+  "security.promptForLocalFileProtocolHandling": true,
   // Red Hat 확장 프로그램의 익명 원격 측정(telemetry) 데이터 전송 허용
   "redhat.telemetry.enabled": false,
   // Claude Code 확장 프로그램의 온보딩 가이드 숨기기

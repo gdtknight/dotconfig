@@ -15,12 +15,12 @@ return {
     { "]B", "<cmd>BufferLineMoveNext<cr>", desc = "Move buffer next" },
   },
   opts = {
-    options = {
-      highlights = {
-        fill = {
-          bg = "NONE",
-        },
+    highlights = {
+      fill = {
+        bg = "NONE",
       },
+    },
+    options = {
       -- stylua: ignore
       close_command = function(n) Snacks.bufdelete(n) end,
       -- stylua: ignore

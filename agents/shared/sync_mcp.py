@@ -155,17 +155,19 @@ def render_codex_block(servers: dict[str, dict]) -> str:
                     for k, v in cfg["headers"].items()
                 )
                 lines.append(f"http_headers = {{ {pairs} }}")
+            if cfg["disabled"]:
+                lines.append("enabled = false")
         else:
             lines.append(f"command = {_toml_value(cfg['command'])}")
             if cfg["args"]:
                 lines.append(f"args = {_toml_value(cfg['args'])}")
+            if cfg["disabled"]:
+                lines.append("enabled = false")
             if "env" in cfg:
                 lines.append("")
                 lines.append(f"[mcp_servers.{tbl}.env]")
                 for k, v in cfg["env"].items():
                     lines.append(f"{_toml_key(k)} = {_toml_value(v)}")
-        if cfg["disabled"]:
-            lines.append("enabled = false")
     lines.append(MANAGED_END)
     return "\n".join(lines) + "\n"
 
@@ -177,7 +179,7 @@ def merge_codex_toml(existing_text: str, managed_block: str) -> str:
         re.DOTALL,
     )
     if pattern.search(existing_text):
-        return pattern.sub(managed_block, existing_text, count=1)
+        return pattern.sub(lambda _m: managed_block, existing_text, count=1)
     base = existing_text.rstrip("\n")
     if not base:
         return managed_block
