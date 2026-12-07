@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     branches:
@@ -60,7 +63,21 @@ jobs:
           bash tests/test_install.sh
 
       - name: Compile Python scripts
-        run: python3 -m py_compile agents/shared/hooks/hook.py agents/shared/sync_mcp.py
+        run: |
+          python3 -m py_compile \
+            agents/shared/hooks/hook.py \
+            agents/shared/sync_mcp.py \
+            agents/shared/skills/llm-wiki/scripts/wiki_tool.py \
+            agents/shared/skills/llm-wiki/scripts/excalidraw_gen.py
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Verify MCP sync dry-run
+        run: python3 agents/shared/sync_mcp.py --dry-run
+
+      - name: Lint shell scripts with ShellCheck
+        run: shellcheck -S warning install.sh tests/test_install.sh docker/formatter/build.sh
 
       - name: Verify AGENTS.md symlink
         run: |
