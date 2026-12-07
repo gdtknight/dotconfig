@@ -180,6 +180,7 @@ HAS_GUI=false
 IS_WSL=false
 IS_DEBIAN_LIKE=false
 SHELL_CHANGED=false
+RESOLVED_BREW_CMD=""
 
 usage() {
   cat << EOF
@@ -1029,6 +1030,8 @@ load_git_accounts_env() {
     esac
 
     key="${line%%=*}"
+    key="${key#export }"
+    key="${key#"${key%%[![:space:]]*}"}"
     key="${key%"${key##*[![:space:]]}"}"
     raw_val="${line#*=}"
     parsed_val="$(parse_sh_env_value "$raw_val")"
@@ -2095,7 +2098,7 @@ install_homebrew_linux() {
   ln -sf ../Homebrew/bin/brew "${HOME}/.linuxbrew/bin/brew"
   eval "$("${HOME}/.linuxbrew/bin/brew" shellenv)"
   log_ok "Installed Homebrew at: ${HOME}/.linuxbrew"
-  brew_cmd="${HOME}/.linuxbrew/bin/brew"
+  RESOLVED_BREW_CMD="${HOME}/.linuxbrew/bin/brew"
 }
 
 install_homebrew_macos() {
@@ -2113,7 +2116,7 @@ install_homebrew_macos() {
     eval "$("$detected" shellenv)"
   fi
   log_ok "Installed Homebrew"
-  brew_cmd="$detected"
+  RESOLVED_BREW_CMD="$detected"
 }
 
 install_packages() {
@@ -2131,11 +2134,10 @@ install_packages() {
     setup_goinfre_symlink "${HOME}" ".cache/Homebrew"
   fi
 
-  local brew_cmd=""
-  brew_cmd="$(find_brew_bin || true)"
+  RESOLVED_BREW_CMD="$(find_brew_bin || true)"
 
   # Auto-install Homebrew if not detected
-  if [ -z "$brew_cmd" ]; then
+  if [ -z "$RESOLVED_BREW_CMD" ]; then
     log_warn "Homebrew is not detected on this system."
     if [ "$IS_LINUX" = true ]; then
       install_homebrew_linux || return 0
@@ -2144,12 +2146,12 @@ install_packages() {
     fi
   fi
 
-  if [ -n "$brew_cmd" ]; then
-    log_info "Using Homebrew at: $("$brew_cmd" --prefix 2>/dev/null || echo "$brew_cmd")"
+  if [ -n "$RESOLVED_BREW_CMD" ]; then
+    log_info "Using Homebrew at: $("$RESOLVED_BREW_CMD" --prefix 2>/dev/null || echo "$RESOLVED_BREW_CMD")"
     if [ "$DRY_RUN" = true ]; then
-      log_dry "Run command: '$brew_cmd bundle --file=${REPO_DIR}/Brewfile'"
+      log_dry "Run command: '$RESOLVED_BREW_CMD bundle --file=${REPO_DIR}/Brewfile'"
     else
-      "$brew_cmd" bundle --file="${REPO_DIR}/Brewfile"
+      "$RESOLVED_BREW_CMD" bundle --file="${REPO_DIR}/Brewfile"
       log_ok "Brewfile packages processed successfully."
     fi
   fi

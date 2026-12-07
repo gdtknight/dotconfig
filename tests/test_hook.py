@@ -58,9 +58,14 @@ class HookPreToolSubprocessTests(unittest.TestCase):
             "rm -rf /./",
             "rm -rf /tmp/..",
             "rm -rf $HOME",
+            "rm -rf ~/./",
+            "rm -rf ~/.cache/..",
+            "rm -rf $HOME/.cache/..",
             f"rm -rf {real_home}",
             f"rm -rf {home}/*",
             'bash -c "rm -rf /"',
+            'env -S "rm -rf /"',
+            'env --split-string="rm -rf /"',
             "timeout 10 rm -rf /var",
         ):
             with self.subTest(cmd=cmd):
@@ -80,6 +85,7 @@ class HookPreToolSubprocessTests(unittest.TestCase):
             "git -C . push --force",
             "git -C repo reset --hard",
             "git push origin -f",
+            "git push -fu origin main",
             "git push origin +main",
             "git clean -fd",
             "git checkout .",
@@ -104,6 +110,7 @@ class HookPreToolSubprocessTests(unittest.TestCase):
         home = os.path.expanduser("~")
         for cmd in (
             "cat<.env",
+            'bash -c "cat .env"',
             "python3 -c 'open(\".env\").read()'",
             f"cat {home}/.ssh/id_ed25519_gdtknight",
             f"cat {home}/.config/dotconfig/git-accounts.env",
@@ -124,12 +131,14 @@ class HookPreToolSubprocessTests(unittest.TestCase):
             os.symlink(env_file, link_file)
             self.assert_blocked({"tool_name": "read_file", "tool_input": {"file_path": link_file}})
 
+        anthropic_dummy = "sk-ant-" + "a" * 24
+        github_dummy = "ghp_" + "a" * 36
         self.assert_blocked(
             {
                 "tool_name": "write_file",
                 "tool_input": {
                     "Path": "a.py",
-                    "Content": "token = 'sk-ant-api03-1234567890abcdef1234567890'",
+                    "Content": f"token = '{anthropic_dummy}'",
                 },
             }
         )
@@ -141,7 +150,7 @@ class HookPreToolSubprocessTests(unittest.TestCase):
                     "Edits": [
                         {
                             "Target": "a",
-                            "Replacement": "ghp_1234567890abcdef1234567890abcdef1234",
+                            "Replacement": github_dummy,
                         }
                     ],
                 },

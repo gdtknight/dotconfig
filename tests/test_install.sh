@@ -112,7 +112,7 @@ ACCOUNT1_NAME=$(format_sh_single_quoted "O'Reilly")
 ACCOUNT1_EMAIL=$(format_sh_single_quoted 'a$(touch '"${TEST_TMP}"'/pwn_env)@example.com')
 ACCOUNT2_USER=$(format_sh_single_quoted "work")
 ACCOUNT2_NAME=$(format_sh_single_quoted 'Work `id` User')
-ACCOUNT2_EMAIL=$(format_sh_single_quoted "work@example.com")
+export ACCOUNT2_EMAIL=$(format_sh_single_quoted "work@example.com")
 IGNORED_VAR=$(format_sh_single_quoted "should_ignore")
 EOF
 load_git_accounts_env "$ENV_SAMPLE"
@@ -120,6 +120,7 @@ assert_eq "gdtknight" "$ACCOUNT1_USER" "load_git_accounts_env user1"
 assert_eq "O'Reilly" "$ACCOUNT1_NAME" "load_git_accounts_env single quote unescape"
 assert_eq 'a$(touch '"${TEST_TMP}"'/pwn_env)@example.com' "$ACCOUNT1_EMAIL" "load_git_accounts_env command sub literal"
 assert_eq 'Work `id` User' "$ACCOUNT2_NAME" "load_git_accounts_env backtick literal"
+assert_eq "work@example.com" "$ACCOUNT2_EMAIL" "load_git_accounts_env export prefix"
 if [ -e "${TEST_TMP}/pwn_env" ]; then
   fail "load_git_accounts_env executed injected command"
 else
