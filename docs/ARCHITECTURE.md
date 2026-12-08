@@ -71,17 +71,17 @@ sequenceDiagram
     Hook->>Hook: extract_tool_info(payload)
 
     alt Event == PreToolUse
-        Hook->>Guard: Check DANGEROUS_COMMAND_PATTERNS, is_dangerous_rm(), is_dangerous_chmod()
-        Hook->>Guard: Check SENSITIVE_FILE_PATTERN & SECRET_PATTERNS
-        alt Policy Violation
-            Guard-->>Agent: Exit 1 + JSON decision "deny"
+        Hook->>Guard: Check check_dangerous_command(), is_dangerous_rm(), is_dangerous_chmod()
+        Hook->>Guard: Check symlinks, write payloads, SENSITIVE_FILE_PATTERN & SECRET_PATTERNS
+        alt Policy Violation or Invalid JSON (Fail-Closed)
+            Guard-->>Agent: Exit 2 + JSON decision "deny"
         else Safe Operation
             Guard-->>Agent: Exit 0 + JSON decision "allow"
         end
     else Event == PostToolUse (Write/Edit Tools)
-        Hook->>Docker: docker run --rm (mounted home/tmp) <formatter>
-        alt Docker Unavailable
-            Hook->>Hook: Fallback to local formatter binary
+        Hook->>Docker: docker run --rm (--network=none, --cap-drop=ALL, non-root --user, -v file_dir:/workspace)
+        alt Docker Unavailable (8s timeout)
+            Hook->>Hook: Fallback to local formatter binary (4s timeout)
         end
         Hook-->>Agent: Exit 0
     end
@@ -137,8 +137,8 @@ CLI and headless foundations run first, followed by optional interactive Git acc
 
 ### ADR-03: Ephemeral Containerized Formatter (`dotconfig-formatter:latest`)
 * **Context**: Installing host formatters for C/C++, Java, Lua, Python, and JS/TS mixes conflicting Node/JDK/LLVM toolchains across machines.
-* **Decision**: Package all formatters in `docker/formatter/Dockerfile` (`debian:bookworm-slim`) and run ephemeral `docker run --rm` calls during `PostToolUse`, falling back to local binaries when Docker is stopped.
-* **Consequences**: Reproducible formatting across macOS and Ubuntu without polluting global host dependencies.
+* **Decision**: Package all formatters in `docker/formatter/Dockerfile` (`debian:bookworm-slim`, pinned tool versions & SHA-256 digests, non-root `formatter` user) and run isolated single-directory `docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges --user` calls mounting only `file_dir:/workspace`, falling back to local binaries when Docker is stopped.
+* **Consequences**: Reproducible formatting across macOS and Ubuntu without exposing `$HOME` or polluting global host dependencies.
 
 ### ADR-04: Adaptive Ubuntu `sudo`/`apt` vs. Rootless `~/goinfre` & Headless-First GUI Gate
 * **Context**: Cloud Ubuntu VMs (with `sudo`, `x86_64`/`arm64`, stock `bash`, headless) do not need Linuxbrew overhead, whereas shared cluster hosts block `sudo` and restrict `$HOME` quotas.
