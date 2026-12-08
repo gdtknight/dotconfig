@@ -164,7 +164,8 @@ dotconfig/
 ├── alacritty/                    # Alacritty config (default terminal selection)
 ├── wezterm/                      # WezTerm Lua configuration (wezterm.lua)
 ├── tmux/                         # Tmux config (TPM & 9 plugins)
-└── docker/formatter/             # Multi-language ephemeral formatter image (Debian Bookworm Slim)
+├── docker/formatter/             # Multi-language ephemeral formatter image (non-root, pinned SHA-256)
+└── tests/                        # Bash 3.2 installer tests (79 cases) & Python unit tests (20 cases)
 ```
 
 ---
@@ -175,7 +176,7 @@ Detailed architecture diagrams, ADR records, and module internals live in the [G
 
 | Area | Summary | Wiki Page |
 | :--- | :--- | :--- |
-| **3-Vendor AI Harness** | Payload-normalized `hook.py` guards, ephemeral Docker formatter, 13 subagents, shared skills & MCP sync | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) *(Korean)* |
+| **3-Vendor AI Harness** | Payload-normalized `hook.py` Fail-Closed (`exit 2`) guards, isolated non-root single-dir Docker formatter (`--network=none`), 13 subagents, shared skills & MCP sync | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) *(Korean)* |
 | **Multi-Account Git & Terminal** | Single/multi-account `includeIf` Git/SSH isolation, Tmux OSC 52 & conditional battery bar, Linux headless-first CLI phase + trailing GUI check | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) *(Korean)* |
 | **Automated Fixes** | Docker v29+ `i.Action` patch, WhichKey AI chat guards, `~/goinfre` isolation, SSH `EDITOR`, Obsidian fallback | [Troubleshooting](https://github.com/gdtknight/dotconfig/wiki/Troubleshooting) *(Korean)* |
 

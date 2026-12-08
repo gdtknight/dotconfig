@@ -73,17 +73,17 @@ sequenceDiagram
     Hook->>Hook: extract_tool_info(payload) 페이로드 정규화
 
     alt Event == PreToolUse
-        Hook->>Guard: DANGEROUS_COMMAND_PATTERNS, is_dangerous_rm(), is_dangerous_chmod() 검사
-        Hook->>Guard: SENSITIVE_FILE_PATTERN 및 SECRET_PATTERNS 검사
-        alt 보안 정책 위반
-            Guard-->>Agent: Exit 1 + JSON decision "deny"
+        Hook->>Guard: check_dangerous_command(), is_dangerous_rm(), is_dangerous_chmod() 검사
+        Hook->>Guard: 심볼릭 링크·파일 본문·SENSITIVE_FILE_PATTERN / SECRET_PATTERNS 검사
+        alt 보안 정책 위반 또는 비정상 JSON (Fail-Closed)
+            Guard-->>Agent: Exit 2 + JSON decision "deny"
         else 안전한 작업
             Guard-->>Agent: Exit 0 + JSON decision "allow"
         end
     else Event == PostToolUse (파일 쓰기/수정 도구)
-        Hook->>Docker: docker run --rm (홈/임시 경로 마운트) <formatter>
-        alt Docker 데몬 비활성/미설치
-            Hook->>Hook: 로컬 포매터 바이너리로 폴백 (Fallback)
+        Hook->>Docker: docker run --rm (--network=none, --cap-drop=ALL, 비루트 --user, -v file_dir:/workspace)
+        alt Docker 데몬 비활성/미설치 (8s 타임아웃)
+            Hook->>Hook: 로컬 포매터 바이너리로 폴백 (4s 타임아웃)
         end
         Hook-->>Agent: Exit 0
     end
@@ -139,8 +139,8 @@ CLI·무인 기반 레이어를 먼저 구성하고 대화형 Git 계정 설정 
 
 ### ADR-03: PostToolUse 단발성 Docker 포매터 컨테이너 (`dotconfig-formatter:latest`)
 * **배경**: C/C++, Java, Lua, Python, JS/TS 포매터를 호스트에 직접 설치 시 런타임 버전 충돌 및 호스트 오염 발생
-* **결정**: `docker/formatter/Dockerfile`(`debian:bookworm-slim`)에 5종 언어를 패키징해 `docker run --rm`으로 격리 실행하고 미가동 시 로컬 바이너리 폴백 적용
-* **결과**: OS 무관 동일 포맷 결과 확보 및 호스트 의존성 최소화
+* **결정**: `docker/formatter/Dockerfile`(`debian:bookworm-slim`, 패키지 버전·SHA-256 고정, 비루트 `formatter` 사용자)에 5종 언어를 패키징하고 `docker run --rm --network=none --cap-drop=ALL --security-opt=no-new-privileges --user`로 대상 디렉터리(`file_dir:/workspace`)만 단일 마운트해 격리 실행하며, 미가동 시 로컬 바이너리 폴백 적용
+* **결과**: OS 무관 동일 포맷 결과 확보, 호스트 홈 디렉터리 노출 차단 및 호스트 의존성 최소화
 
 ### ADR-04: Ubuntu `sudo`/`apt` 이원화, Rootless `~/goinfre` 격리 및 Headless 우선 GUI 분기
 * **배경**: 클라우드 Ubuntu VM(`sudo` 가능·ARM64/x86_64·기본 `bash`·Headless)에서는 무거운 Linuxbrew가 불필요한 반면, 42 클러스터는 `sudo` 차단 및 홈 디스크 쿼터 제한 존재

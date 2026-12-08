@@ -164,7 +164,8 @@ dotconfig/
 ├── alacritty/                    # Alacritty 설정 (터미널 기본 선택 대상)
 ├── wezterm/                      # WezTerm Lua 설정 (wezterm.lua)
 ├── tmux/                         # Tmux 설정 (TPM & 플러그인 9종)
-└── docker/formatter/             # 다국어 단발성 포매터 Docker 이미지 (Debian Bookworm Slim)
+├── docker/formatter/             # 다국어 단발성 포매터 Docker 이미지 (비루트, 버전·SHA-256 고정)
+└── tests/                        # Bash 3.2 인스톨러 단위 테스트(79건) & Python 단위 테스트(20건)
 ```
 
 ---
@@ -175,7 +176,7 @@ dotconfig/
 
 | 영역 | 핵심 동작 요약 | 상세 Wiki |
 | :--- | :--- | :--- |
-| **AI 3사 하네스 & 훅** | `hook.py` 3사 페이로드 정규화, 파괴적 명령·시크릿 차단, 단발성 Docker 포매터, 서브에이전트 13종·스킬·MCP 동기화 | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) |
+| **AI 3사 하네스 & 훅** | `hook.py` 3사 페이로드 정규화, Fail-Closed(`exit 2`) 가드, 비루트 단일 디렉터리 Docker 격리(`--network=none`), 서브에이전트 13종·스킬·MCP 동기화 | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) |
 | **멀티 계정 Git · 터미널 · Tmux** | `~/Projects/<account>/` 단일·멀티 계정 선택 및 SSH·서명 격리, Tmux OSC 52·조건부 배터리 표시, Linux Headless 우선 + GUI 후행 처리 | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) |
 | **실전 트러블슈팅 자동 보정** | Docker v29+ `i.Action` 패치, WhichKey 채팅 가드, `~/goinfre` 쿼터 격리, SSH `EDITOR`, Obsidian `no-vault` 폴백 | [Troubleshooting](https://github.com/gdtknight/dotconfig/wiki/Troubleshooting) |
 
