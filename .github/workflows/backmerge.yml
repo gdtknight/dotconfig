@@ -6,8 +6,9 @@ on:
       - main
 
 permissions:
-  contents: write
+  contents: read
   pull-requests: write
+  issues: write
 
 jobs:
   backmerge:
@@ -39,6 +40,17 @@ jobs:
 
           SHORT_SHA=$(git rev-parse --short origin/main)
 
+          ASSIGNEE="${GITHUB_ACTOR}"
+          case "${ASSIGNEE}" in
+            *"[bot]") ASSIGNEE="${GITHUB_REPOSITORY_OWNER}" ;;
+          esac
+
+          MILESTONE=$(gh api "repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/pulls" --jq '[.[] | select(.milestone != null and .milestone.state == "open")][0].milestone.title // empty' 2>/dev/null || true)
+          MILESTONE_ARGS=()
+          if [ -n "${MILESTONE}" ]; then
+            MILESTONE_ARGS=(--milestone "${MILESTONE}")
+          fi
+
           cat <<EOF > /tmp/backmerge_pr_body.md
           ## 목적
           - \`main\` 최신 커밋(\`${SHORT_SHA}\`)의 릴리스·핫픽스 변경 사항을 \`dev\`로 역머지(Back-merge)하여 브랜치 이력 동기화
@@ -54,6 +66,8 @@ jobs:
             --title "chore(release): Back-merge main into dev (${SHORT_SHA})" \
             --label release \
             --label ignore-for-release \
+            --assignee "${ASSIGNEE}" \
+            "${MILESTONE_ARGS[@]}" \
             --body-file /tmp/backmerge_pr_body.md)
 
           {

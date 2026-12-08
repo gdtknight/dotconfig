@@ -23,7 +23,7 @@
 Declarative **Single Source of Truth (SSoT)** workspace for **macOS** and **Ubuntu/Linux (including rootless cluster hosts)**.
 Unifies a 3-vendor AI Agent harness, ephemeral Docker formatting, and multi-account Git/SSH isolation under [`install.sh`](./install.sh).
 
-* **Zero-Sudo Bootstrap**: Installs Homebrew on macOS and rootless Linuxbrew (`~/.linuxbrew`) on Ubuntu, relocating heavy storage into `~/goinfre` when present
+* **Adaptive Privilege Bootstrap**: Auto-selects Homebrew on macOS, Ubuntu `sudo` (`apt` + latest CLI binaries + `zsh` default shell), or rootless Linuxbrew (`~/.linuxbrew` with `~/goinfre` quota isolation)
 * **Single Source of Truth**: Syncs shared rules, 13 subagents, shared skills, MCP servers, and lifecycle hooks from `agents/shared/` across Claude, Gemini/AGY, and Codex
 * **Thin Host Tooling**: Runs multi-language code formatters inside ephemeral `docker run --rm` containers (`dotconfig-formatter`) without host toolchain clutter
 * **Idempotent & Safe**: Supports `--dry-run` simulation and archives file collisions into `~/.dotconfig_backups/backup_YYYYMMDD_HHMMSS/`
@@ -58,8 +58,8 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
 
 ### 2. Local Repository Execution
 
-* `all` order: `packages` → `fonts` → `git` (base) → `zsh` → `tmux` → `terminal` → `nvim` → `ide` → `agents` → `git` (accounts)
-* Pass `-f` / `--force` to replace non-symlink targets or re-prompt terminal selection, and `--terminal alacritty|wezterm|none` for non-interactive selection
+* `all` order: `packages` → `git` (base) → `zsh` → `tmux` → `nvim` → `agents` → `git` (accounts) → GUI phase (`fonts` → `terminal` → `ide`, skipped on headless Linux)
+* Flags: `-f` / `--force`, `--terminal <name>`, `--use-apt` / `--rootless`, `--gui` / `--headless`, `--skip-agents-cli`
 
 * Preview all symlinks and actions
 
@@ -76,7 +76,7 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
 <details>
 <summary>Expand individual module commands (11)</summary>
 
-* Bootstrap Homebrew/Linuxbrew & sync Brewfile
+* Bootstrap & sync packages (macOS Homebrew, Ubuntu `sudo` apt+CLI, or rootless Linuxbrew)
 
   ```bash
   ./install.sh packages
@@ -164,7 +164,8 @@ dotconfig/
 ├── alacritty/                    # Alacritty config (default terminal selection)
 ├── wezterm/                      # WezTerm Lua configuration (wezterm.lua)
 ├── tmux/                         # Tmux config (TPM & 9 plugins)
-└── docker/formatter/             # Multi-language ephemeral formatter image (Debian Bookworm Slim)
+├── docker/formatter/             # Multi-language ephemeral formatter image (non-root, pinned SHA-256)
+└── tests/                        # Bash 3.2 installer tests (79 cases) & Python unit tests (20 cases)
 ```
 
 ---
@@ -175,8 +176,8 @@ Detailed architecture diagrams, ADR records, and module internals live in the [G
 
 | Area | Summary | Wiki Page |
 | :--- | :--- | :--- |
-| **3-Vendor AI Harness** | Payload-normalized `hook.py` guards, ephemeral Docker formatter, 13 subagents, shared skills & MCP sync | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) *(Korean)* |
-| **Multi-Account Git & Terminal** | Directory-scoped `includeIf` Git/SSH keys, Step 1 fonts, standalone `tmux`, Alacritty/WezTerm choice + auto-cleanup | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) *(Korean)* |
+| **3-Vendor AI Harness** | Payload-normalized `hook.py` Fail-Closed (`exit 2`) guards, isolated non-root single-dir Docker formatter (`--network=none`), 13 subagents, shared skills & MCP sync | [AI-Agent-Harness](https://github.com/gdtknight/dotconfig/wiki/AI-Agent-Harness) *(Korean)* |
+| **Multi-Account Git & Terminal** | Single/multi-account `includeIf` Git/SSH isolation, Tmux OSC 52 & conditional battery bar, Linux headless-first CLI phase + trailing GUI check | [Git-Multi-Account-and-Terminal](https://github.com/gdtknight/dotconfig/wiki/Git-Multi-Account-and-Terminal) *(Korean)* |
 | **Automated Fixes** | Docker v29+ `i.Action` patch, WhichKey AI chat guards, `~/goinfre` isolation, SSH `EDITOR`, Obsidian fallback | [Troubleshooting](https://github.com/gdtknight/dotconfig/wiki/Troubleshooting) *(Korean)* |
 
 ---

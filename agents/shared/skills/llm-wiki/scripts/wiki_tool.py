@@ -116,7 +116,7 @@ def _parse_frontmatter(raw: str) -> dict[str, str]:
 
 def _strip_ignored_blocks(raw: str, is_excalidraw_md: bool) -> str:
     # Remove YAML frontmatter, HTML comments, %%...%% blocks, and fenced code blocks
-    text = re.sub(r"^---\s*\n.*?\n---\s*\n", "", raw, count=1, flags=re.DOTALL)
+    text = re.sub(r"^---\s*\n.*?\n---\s*(?:\n|$)", "", raw, count=1, flags=re.DOTALL)
     text = re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
     if is_excalidraw_md:
         text = re.sub(r"%%.*?%%", "", text, flags=re.DOTALL)
@@ -125,9 +125,34 @@ def _strip_ignored_blocks(raw: str, is_excalidraw_md: bool) -> str:
     return text
 
 
-def _build_resolver(root: Path, wiki_dir: Path) -> tuple[dict[str, Path], set[Path]]:
+def _register_lookup_key(
+    lookup: dict[str, Path],
+    ambiguous: list[str],
+    seen_collisions: set[tuple[str, Path]],
+    root: Path,
+    key: str,
+    path: Path,
+) -> None:
+    norm = key.lower()
+    existing = lookup.get(norm)
+    if existing is None:
+        lookup[norm] = path
+        return
+    if existing != path and (norm, path) not in seen_collisions:
+        seen_collisions.add((norm, path))
+        ambiguous.append(
+            f"Ambiguous wikilink key '{key}': "
+            f"{existing.relative_to(root).as_posix()} vs {path.relative_to(root).as_posix()}"
+        )
+
+
+def _build_resolver(
+    root: Path, wiki_dir: Path
+) -> tuple[dict[str, Path], set[Path], list[str]]:
     lookup: dict[str, Path] = {}
     all_pages: set[Path] = set()
+    ambiguous: list[str] = []
+    seen_collisions: set[tuple[str, Path]] = set()
 
     for path in sorted(wiki_dir.rglob("*.md")):
         all_pages.add(path)
@@ -136,23 +161,23 @@ def _build_resolver(root: Path, wiki_dir: Path) -> tuple[dict[str, Path], set[Pa
         base_no_md = path.stem
 
         candidates = [rel, rel_no_md, path.name, base_no_md]
-        if rel.endswith(".excalidraw.md"):
-            rel_exc = rel[:-3]
-            base_exc = path.name[:-3]
-            candidates.extend([rel_exc, base_exc])
 
         for key in candidates:
-            lookup.setdefault(key.lower(), path)
+            _register_lookup_key(lookup, ambiguous, seen_collisions, root, key, path)
 
     raw_dir = root / "raw"
     if raw_dir.is_dir():
-        for asset in raw_dir.rglob("*"):
+        for asset in sorted(raw_dir.rglob("*")):
             if asset.is_file():
                 rel_raw = asset.relative_to(root).as_posix()
-                lookup.setdefault(rel_raw.lower(), asset)
-                lookup.setdefault(asset.name.lower(), asset)
+                _register_lookup_key(
+                    lookup, ambiguous, seen_collisions, root, rel_raw, asset
+                )
+                _register_lookup_key(
+                    lookup, ambiguous, seen_collisions, root, asset.name, asset
+                )
 
-    return lookup, all_pages
+    return lookup, all_pages, ambiguous
 
 
 def _resolve_target(target: str, lookup: dict[str, Path]) -> Path | None:
@@ -164,73 +189,82 @@ def _resolve_target(target: str, lookup: dict[str, Path]) -> Path | None:
     return lookup.get(clean.lower())
 
 
-def cmd_lint(wiki_root: str) -> int:
-    root = Path(wiki_root).expanduser().resolve()
-    wiki_dir = root / "wiki"
-    if not wiki_dir.is_dir():
-        print(f"[ERROR] Missing wiki/ directory under {root}", file=sys.stderr)
-        return 1
+def _lint_page(
+    root: Path,
+    page: Path,
+    wiki_dir: Path,
+    lookup: dict[str, Path],
+    inbound: dict[Path, int],
+    index_targets: set[Path],
+) -> list[str]:
+    errors: list[str] = []
+    rel = page.relative_to(root).as_posix()
+    raw = page.read_text(encoding="utf-8")
+    is_excalidraw = page.name.lower().endswith(".excalidraw.md")
+    index_path = wiki_dir / "index.md"
+    log_path = wiki_dir / "log.md"
 
-    lookup, all_pages = _build_resolver(root, wiki_dir)
+    if page not in (index_path, log_path):
+        fm = _parse_frontmatter(raw)
+        if not fm:
+            errors.append(f"{rel}: Missing YAML frontmatter")
+        else:
+            missing = [k for k in REQUIRED_FRONTMATTER if k not in fm]
+            if missing:
+                errors.append(
+                    f"{rel}: Frontmatter missing required key(s): {', '.join(missing)}"
+                )
+
+    if is_excalidraw:
+        ok, exc_errs = excalidraw_gen.validate_file(str(page))
+        if not ok:
+            errors.extend(f"{rel}: [Excalidraw] {err}" for err in exc_errs)
+
+    scan_text = _strip_ignored_blocks(raw, is_excalidraw)
+    for _embed, target in WIKILINK_RE.findall(scan_text):
+        resolved = _resolve_target(target, lookup)
+        if resolved is None:
+            errors.append(f"{rel}: Broken wikilink [[{target}]]")
+            continue
+        if resolved in inbound and resolved != page:
+            if page == index_path:
+                index_targets.add(resolved)
+            elif page != log_path:
+                inbound[resolved] += 1
+
+    return errors
+
+
+def _collect_page_warnings(
+    root: Path,
+    wiki_dir: Path,
+    all_pages: set[Path],
+    inbound: dict[Path, int],
+    index_targets: set[Path],
+) -> list[str]:
+    warnings: list[str] = []
     index_path = wiki_dir / "index.md"
     log_path = wiki_dir / "log.md"
     overview_path = wiki_dir / "overview.md"
-
-    errors: list[str] = []
-    warnings: list[str] = []
-    inbound: dict[Path, int] = {p: 0 for p in all_pages}
-    index_targets: set[Path] = set()
-
-    for page in sorted(all_pages):
-        rel = page.relative_to(root).as_posix()
-        raw = page.read_text(encoding="utf-8")
-        is_excalidraw = page.name.lower().endswith(".excalidraw.md")
-
-        if page not in (index_path, log_path):
-            fm = _parse_frontmatter(raw)
-            if not fm:
-                errors.append(f"{rel}: Missing YAML frontmatter")
-            else:
-                missing = [k for k in REQUIRED_FRONTMATTER if k not in fm]
-                if missing:
-                    errors.append(
-                        f"{rel}: Frontmatter missing required key(s): {', '.join(missing)}"
-                    )
-
-        if is_excalidraw:
-            ok, exc_errs = excalidraw_gen.validate_file(str(page))
-            if not ok:
-                for err in exc_errs:
-                    errors.append(f"{rel}: [Excalidraw] {err}")
-
-        scan_text = _strip_ignored_blocks(raw, is_excalidraw)
-        for _embed, target in WIKILINK_RE.findall(scan_text):
-            resolved = _resolve_target(target, lookup)
-            if resolved is None:
-                errors.append(f"{rel}: Broken wikilink [[{target}]]")
-                continue
-            if resolved in inbound and resolved != page:
-                if page == index_path:
-                    index_targets.add(resolved)
-                elif page != log_path:
-                    inbound[resolved] += 1
-
-    if not index_path.is_file():
-        errors.append("wiki/index.md: Missing index catalog")
-    if not log_path.is_file():
-        errors.append("wiki/log.md: Missing chronological log")
+    has_index = index_path.is_file()
 
     for page in sorted(all_pages):
         if page in (index_path, log_path):
             continue
         rel = page.relative_to(root).as_posix()
-        if index_path.is_file() and page not in index_targets:
+        if has_index and page not in index_targets:
             warnings.append(f"{rel}: Not listed in wiki/index.md")
         if page != overview_path and inbound[page] == 0:
             warnings.append(f"{rel}: Orphan page (0 inbound links from content pages)")
 
+    return warnings
+
+
+def _print_lint_report(
+    root: Path, pages_count: int, errors: list[str], warnings: list[str]
+) -> None:
     print(f"# Wiki Lint Report ({root})")
-    print(f"- Pages scanned: {len(all_pages)}")
+    print(f"- Pages scanned: {pages_count}")
     print(f"- Errors: {len(errors)}")
     print(f"- Warnings: {len(warnings)}")
 
@@ -245,6 +279,34 @@ def cmd_lint(wiki_root: str) -> int:
     if not errors and not warnings:
         print("\n[OK] All wiki links, frontmatter, index coverage, and Excalidraw schemas passed.")
 
+
+def cmd_lint(wiki_root: str) -> int:
+    root = Path(wiki_root).expanduser().resolve()
+    wiki_dir = root / "wiki"
+    if not wiki_dir.is_dir():
+        print(f"[ERROR] Missing wiki/ directory under {root}", file=sys.stderr)
+        return 1
+
+    lookup, all_pages, ambiguous = _build_resolver(root, wiki_dir)
+    errors: list[str] = []
+    warnings: list[str] = list(ambiguous)
+    inbound: dict[Path, int] = {p: 0 for p in all_pages}
+    index_targets: set[Path] = set()
+
+    for page in sorted(all_pages):
+        errors.extend(
+            _lint_page(root, page, wiki_dir, lookup, inbound, index_targets)
+        )
+
+    if not (wiki_dir / "index.md").is_file():
+        errors.append("wiki/index.md: Missing index catalog")
+    if not (wiki_dir / "log.md").is_file():
+        errors.append("wiki/log.md: Missing chronological log")
+
+    warnings.extend(
+        _collect_page_warnings(root, wiki_dir, all_pages, inbound, index_targets)
+    )
+    _print_lint_report(root, len(all_pages), errors, warnings)
     return 1 if errors else 0
 
 

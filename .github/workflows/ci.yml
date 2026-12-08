@@ -1,5 +1,8 @@
 name: CI
 
+permissions:
+  contents: read
+
 on:
   pull_request:
     branches:
@@ -54,8 +57,27 @@ jobs:
       - name: Check Bash 3.2+ syntax of install.sh
         run: bash -n install.sh
 
+      - name: Run installer unit tests
+        run: |
+          bash -n tests/test_install.sh
+          bash tests/test_install.sh
+
       - name: Compile Python scripts
-        run: python3 -m py_compile agents/shared/hooks/hook.py agents/shared/sync_mcp.py
+        run: |
+          python3 -m py_compile \
+            agents/shared/hooks/hook.py \
+            agents/shared/sync_mcp.py \
+            agents/shared/skills/llm-wiki/scripts/wiki_tool.py \
+            agents/shared/skills/llm-wiki/scripts/excalidraw_gen.py
+
+      - name: Run Python unit tests
+        run: python3 -m unittest discover -s tests -p "test_*.py" -v
+
+      - name: Verify MCP sync dry-run
+        run: python3 agents/shared/sync_mcp.py --dry-run
+
+      - name: Lint shell scripts with ShellCheck
+        run: shellcheck -x -S warning install.sh tests/test_install.sh docker/formatter/build.sh
 
       - name: Verify AGENTS.md symlink
         run: |
@@ -85,5 +107,9 @@ jobs:
           print("README bash block verification passed")
           PY
 
-      - name: Run installer dry-run simulation
-        run: NONINTERACTIVE=1 ./install.sh --dry-run all
+      - name: Run installer dry-run simulations
+        run: |
+          NONINTERACTIVE=1 ./install.sh --dry-run all
+          NONINTERACTIVE=1 ./install.sh --rootless --headless --dry-run all
+          NONINTERACTIVE=1 ./install.sh --use-apt --gui --terminal none --dry-run all
+          NONINTERACTIVE=1 ./install.sh --skip-agents-cli --dry-run agents

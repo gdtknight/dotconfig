@@ -17,7 +17,7 @@
           {
             "type": "command",
             "command": "python3 \"${HOME}/.gemini/config/hooks/hook.py\" post-tool",
-            "timeout": 10000
+            "timeout": 15000
           }
         ]
       }
@@ -37,18 +37,6 @@
   "security": {
     "auth": {
       "selectedType": "oauth-personal"
-    }
-  },
-  "mcpServers": {
-    "GitKraken": {
-      "args": [
-        "mcp",
-        "--host=gemini",
-        "--source=gitlens",
-        "--scheme=antigravity-ide"
-      ],
-      "command": "/Users/yong/Library/Application Support/Antigravity IDE/User/globalStorage/eamodio.gitlens/gk",
-      "type": "stdio"
     }
   }
 }

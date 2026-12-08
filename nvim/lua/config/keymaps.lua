@@ -203,9 +203,4 @@ else
 	end
 	vim.keymap.set("n", "<c-\\>", lazyterm, { desc = "Terminal (Root Dir)" })
 	vim.keymap.set("t", "<C-\\>", "<cmd>close<cr>", { desc = "Hide Terminal" })
-
-	vim.keymap.set("n", "<C-h>", ":NvimTmuxNavigateLeft<CR>", { desc = "NvimTmuxNavigateLeft", silent = true })
-	vim.keymap.set("n", "<C-j>", ":NvimTmuxNavigateDown<CR>", { desc = "NvimTmuxNavigateDown", silent = true })
-	vim.keymap.set("n", "<C-k>", ":NvimTmuxNavigateUp<CR>", { desc = "NvimTmuxNavigateUp", silent = true })
-	vim.keymap.set("n", "<C-l>", ":NvimTmuxNavigateRight<CR>", { desc = "NvimTmuxNavigateRight", silent = true })
 end

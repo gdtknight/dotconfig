@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 from datetime import date
 import json
 import re
@@ -114,18 +115,33 @@ def _assign_layers(nodes: list[dict], edges: list[dict]) -> dict[str, int]:
             succs[src].append(dst)
             preds[dst].append(src)
 
-    ranks: dict[str, int] = {nid: 0 for nid in node_ids}
-    roots = [nid for nid in node_ids if not preds[nid]]
-    queue = list(roots)
-    max_rank = max(0, len(node_ids) - 1)
-    iterations = 0
-    max_iters = max(1, len(node_ids) * (len(edges) + 1))
+    # Break cycles via DFS back-edge filtering so longest-path ranking terminates cleanly
+    dag_succs: dict[str, list[str]] = {nid: [] for nid in node_ids}
+    dag_preds: dict[str, list[str]] = {nid: [] for nid in node_ids}
+    state: dict[str, int] = {}  # 1 = visiting, 2 = done
 
-    while queue and iterations < max_iters:
-        cur = queue.pop(0)
-        iterations += 1
-        next_rank = min(max_rank, ranks[cur] + 1)
-        for nxt in succs[cur]:
+    def dfs(u: str) -> None:
+        state[u] = 1
+        for v in succs[u]:
+            if state.get(v) == 1:
+                continue
+            dag_succs[u].append(v)
+            dag_preds[v].append(u)
+            if state.get(v, 0) == 0:
+                dfs(v)
+        state[u] = 2
+
+    roots = [nid for nid in node_ids if not preds[nid]]
+    for seed in roots + node_ids:
+        if state.get(seed, 0) == 0:
+            dfs(seed)
+
+    ranks: dict[str, int] = {nid: 0 for nid in node_ids}
+    queue = deque(nid for nid in node_ids if not dag_preds[nid])
+    while queue:
+        cur = queue.popleft()
+        next_rank = ranks[cur] + 1
+        for nxt in dag_succs[cur]:
             if next_rank > ranks[nxt]:
                 ranks[nxt] = next_rank
                 queue.append(nxt)
@@ -133,7 +149,7 @@ def _assign_layers(nodes: list[dict], edges: list[dict]) -> dict[str, int]:
     return ranks
 
 
-def _compute_node_boxes(nodes: list[dict], edges: list[dict], direction: str) -> dict[str, dict]:
+def _init_node_boxes(nodes: list[dict]) -> dict[str, dict]:
     boxes: dict[str, dict] = {}
     for node in nodes:
         nid = node["id"]
@@ -162,62 +178,67 @@ def _compute_node_boxes(nodes: list[dict], edges: list[dict], direction: str) ->
             "x": node.get("x"),
             "y": node.get("y"),
         }
+    return boxes
 
+
+def _layout_layers(
+    boxes: dict[str, dict], nodes: list[dict], edges: list[dict], direction: str
+) -> None:
+    ranks = _assign_layers(nodes, edges)
+    layers: dict[int, list[str]] = {}
+    for node in nodes:
+        layers.setdefault(ranks[node["id"]], []).append(node["id"])
+
+    gap_major = 110.0
+    gap_minor = 52.0
+    margin_x = 80.0
+    margin_y = 80.0
+
+    if direction == "TB":
+        layer_heights = {r: max(boxes[nid]["h"] for nid in nids) for r, nids in layers.items()}
+        layer_widths = {
+            r: sum(boxes[nid]["w"] for nid in nids) + gap_minor * max(0, len(nids) - 1)
+            for r, nids in layers.items()
+        }
+        max_row_w = max(layer_widths.values()) if layer_widths else 0.0
+        cur_y = margin_y
+        for r in sorted(layers):
+            nids = layers[r]
+            cur_x = margin_x + (max_row_w - layer_widths[r]) / 2.0
+            for nid in nids:
+                b = boxes[nid]
+                if b["x"] is None:
+                    b["x"] = cur_x
+                if b["y"] is None:
+                    b["y"] = cur_y + (layer_heights[r] - b["h"]) / 2.0
+                cur_x += b["w"] + gap_minor
+            cur_y += layer_heights[r] + gap_major
+        return
+
+    layer_widths = {r: max(boxes[nid]["w"] for nid in nids) for r, nids in layers.items()}
+    layer_heights = {
+        r: sum(boxes[nid]["h"] for nid in nids) + gap_minor * max(0, len(nids) - 1)
+        for r, nids in layers.items()
+    }
+    max_col_h = max(layer_heights.values()) if layer_heights else 0.0
+    cur_x = margin_x
+    for r in sorted(layers):
+        nids = layers[r]
+        cur_y = margin_y + (max_col_h - layer_heights[r]) / 2.0
+        for nid in nids:
+            b = boxes[nid]
+            if b["x"] is None:
+                b["x"] = cur_x + (layer_widths[r] - b["w"]) / 2.0
+            if b["y"] is None:
+                b["y"] = cur_y
+            cur_y += b["h"] + gap_minor
+        cur_x += layer_widths[r] + gap_major
+
+
+def _compute_node_boxes(nodes: list[dict], edges: list[dict], direction: str) -> dict[str, dict]:
+    boxes = _init_node_boxes(nodes)
     if any(b["x"] is None or b["y"] is None for b in boxes.values()):
-        ranks = _assign_layers(nodes, edges)
-        layers: dict[int, list[str]] = {}
-        for node in nodes:
-            r = ranks[node["id"]]
-            layers.setdefault(r, []).append(node["id"])
-
-        gap_major = 110.0
-        gap_minor = 52.0
-        margin_x = 80.0
-        margin_y = 80.0
-
-        if direction == "TB":
-            layer_heights = {
-                r: max(boxes[nid]["h"] for nid in nids) for r, nids in layers.items()
-            }
-            layer_widths = {
-                r: sum(boxes[nid]["w"] for nid in nids) + gap_minor * max(0, len(nids) - 1)
-                for r, nids in layers.items()
-            }
-            max_row_w = max(layer_widths.values()) if layer_widths else 0.0
-            cur_y = margin_y
-            for r in sorted(layers):
-                nids = layers[r]
-                cur_x = margin_x + (max_row_w - layer_widths[r]) / 2.0
-                for nid in nids:
-                    b = boxes[nid]
-                    if b["x"] is None:
-                        b["x"] = cur_x
-                    if b["y"] is None:
-                        b["y"] = cur_y + (layer_heights[r] - b["h"]) / 2.0
-                    cur_x += b["w"] + gap_minor
-                cur_y += layer_heights[r] + gap_major
-        else:
-            layer_widths = {
-                r: max(boxes[nid]["w"] for nid in nids) for r, nids in layers.items()
-            }
-            layer_heights = {
-                r: sum(boxes[nid]["h"] for nid in nids) + gap_minor * max(0, len(nids) - 1)
-                for r, nids in layers.items()
-            }
-            max_col_h = max(layer_heights.values()) if layer_heights else 0.0
-            cur_x = margin_x
-            for r in sorted(layers):
-                nids = layers[r]
-                cur_y = margin_y + (max_col_h - layer_heights[r]) / 2.0
-                for nid in nids:
-                    b = boxes[nid]
-                    if b["x"] is None:
-                        b["x"] = cur_x + (layer_widths[r] - b["w"]) / 2.0
-                    if b["y"] is None:
-                        b["y"] = cur_y
-                    cur_y += b["h"] + gap_minor
-                cur_x += layer_widths[r] + gap_major
-
+        _layout_layers(boxes, nodes, edges, direction)
     return boxes
 
 
@@ -244,25 +265,10 @@ def _edge_anchors(src: dict, dst: dict, direction: str) -> tuple[float, float, f
     return scx, src["y"], dcx, dst["y"] + dst["h"]
 
 
-def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str, str]]]:
-    """Build Excalidraw v2 scene dict, text element entries, and element link entries."""
-    direction = str(spec.get("direction", "LR")).upper()
-    if direction not in ("LR", "TB"):
-        direction = "LR"
-
-    nodes = spec.get("nodes", [])
-    edges = spec.get("edges", [])
-    groups = spec.get("groups", [])
-
-    boxes = _compute_node_boxes(nodes, edges, direction)
+def _build_group_elements(
+    groups: list[dict], boxes: dict[str, dict], text_elements: list[tuple[str, str]]
+) -> list[dict]:
     group_elements: list[dict] = []
-    node_elements: list[dict] = []
-    edge_elements: list[dict] = []
-    text_elements: list[tuple[str, str]] = []
-    element_links: list[tuple[str, str]] = []
-    shape_by_id: dict[str, dict] = {}
-
-    # 1. Group frames (placed first so they render behind nodes)
     for grp in groups:
         gid = grp["id"]
         glabel = grp.get("label", gid)
@@ -276,9 +282,8 @@ def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str
         max_x = max(b["x"] + b["w"] for b in members) + 24.0
         max_y = max(b["y"] + b["h"] for b in members) + 24.0
 
-        frame_id = f"grp-{gid}"
         frame_el = _base_element(
-            frame_id,
+            f"grp-{gid}",
             "rectangle",
             min_x,
             min_y,
@@ -322,8 +327,17 @@ def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str
         )
         group_elements.append(title_el)
         text_elements.append((gtitle_id, glabel))
+    return group_elements
 
-    # 2. Nodes and bound labels
+
+def _build_node_elements(
+    nodes: list[dict],
+    boxes: dict[str, dict],
+    text_elements: list[tuple[str, str]],
+    element_links: list[tuple[str, str]],
+) -> tuple[list[dict], dict[str, dict]]:
+    node_elements: list[dict] = []
+    shape_by_id: dict[str, dict] = {}
     for node in nodes:
         nid = node["id"]
         b = boxes[nid]
@@ -377,8 +391,17 @@ def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str
         shape_by_id[nid] = shape_el
         node_elements.extend([shape_el, text_el])
         text_elements.append((text_id, b["label"]))
+    return node_elements, shape_by_id
 
-    # 3. Edges and bound edge labels
+
+def _build_edge_elements(
+    edges: list[dict],
+    boxes: dict[str, dict],
+    direction: str,
+    shape_by_id: dict[str, dict],
+    text_elements: list[tuple[str, str]],
+) -> list[dict]:
+    edge_elements: list[dict] = []
     for idx, edge in enumerate(edges):
         src_id = edge.get("from", "")
         dst_id = edge.get("to", "")
@@ -422,13 +445,11 @@ def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str
         if edge_label:
             lbl_id = f"{arrow_id}-label"
             lw, lh = _measure_text(edge_label, font_size=14)
-            mx = sx + dx / 2.0 - lw / 2.0
-            my = sy + dy / 2.0 - lh / 2.0
             lbl_el = _base_element(
                 lbl_id,
                 "text",
-                mx,
-                my,
+                sx + dx / 2.0 - lw / 2.0,
+                sy + dy / 2.0 - lh / 2.0,
                 lw,
                 lh,
                 stroke="#343a40",
@@ -451,6 +472,30 @@ def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str
             arrow_el["boundElements"].append({"id": lbl_id, "type": "text"})
             edge_elements.append(lbl_el)
             text_elements.append((lbl_id, edge_label))
+    return edge_elements
+
+
+def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str, str]]]:
+    """Build Excalidraw v2 scene dict, text element entries, and element link entries."""
+    direction = str(spec.get("direction", "LR")).upper()
+    if direction not in ("LR", "TB"):
+        direction = "LR"
+
+    nodes = spec.get("nodes", [])
+    edges = spec.get("edges", [])
+    groups = spec.get("groups", [])
+
+    boxes = _compute_node_boxes(nodes, edges, direction)
+    text_elements: list[tuple[str, str]] = []
+    element_links: list[tuple[str, str]] = []
+
+    group_elements = _build_group_elements(groups, boxes, text_elements)
+    node_elements, shape_by_id = _build_node_elements(
+        nodes, boxes, text_elements, element_links
+    )
+    edge_elements = _build_edge_elements(
+        edges, boxes, direction, shape_by_id, text_elements
+    )
 
     scene = {
         "type": "excalidraw",
@@ -461,6 +506,13 @@ def build_scene(spec: dict) -> tuple[dict, list[tuple[str, str]], list[tuple[str
         "files": {},
     }
     return scene, text_elements, element_links
+
+
+def _yaml_scalar(value: str) -> str:
+    clean = value.replace("\r", " ").replace("\n", " ")
+    if re.fullmatch(r"[A-Za-z0-9._/-]+", clean):
+        return clean
+    return json.dumps(clean, ensure_ascii=False)
 
 
 def render_obsidian_md(
@@ -484,18 +536,18 @@ def render_obsidian_md(
 
     lines = [
         "---",
-        f"id: {slug}",
+        f"id: {_yaml_scalar(slug)}",
         "type: excalidraw",
         "excalidraw-plugin: parsed",
         "tags:",
     ]
     for tag in raw_tags:
-        lines.append(f"  - {tag}")
+        lines.append(f"  - {_yaml_scalar(tag)}")
     lines.extend([f"created: {today}", f"updated: {today}"])
     if sources:
         lines.append("sources:")
         for src in sources:
-            lines.append(f'  - "{src}"')
+            lines.append(f"  - {json.dumps(src, ensure_ascii=False)}")
     else:
         lines.append("sources: []")
     lines.extend(
@@ -563,6 +615,80 @@ def _extract_scene_from_text(raw: str, is_markdown: bool) -> tuple[dict | None, 
     return scene, errors
 
 
+def _index_elements(elements: list) -> tuple[dict[str, dict], list[str]]:
+    by_id: dict[str, dict] = {}
+    errors: list[str] = []
+    for el in elements:
+        if not isinstance(el, dict) or not el.get("id"):
+            errors.append("Element missing string 'id'")
+            continue
+        eid = el["id"]
+        if eid in by_id:
+            errors.append(f"Duplicate element id: {eid}")
+        by_id[eid] = el
+    return by_id, errors
+
+
+def _bound_ids_of(el: dict) -> set[str]:
+    return {
+        b.get("id")
+        for b in (el.get("boundElements") or [])
+        if isinstance(b, dict) and b.get("id")
+    }
+
+
+def _validate_element_bindings(by_id: dict[str, dict]) -> list[str]:
+    errors: list[str] = []
+    for eid, el in by_id.items():
+        if el.get("type") == "text" and el.get("containerId"):
+            cid = el["containerId"]
+            container = by_id.get(cid)
+            if not container:
+                errors.append(f"Text '{eid}' containerId '{cid}' does not exist")
+            elif eid not in _bound_ids_of(container):
+                errors.append(
+                    f"Container '{cid}' boundElements missing bound text '{eid}'"
+                )
+
+        if el.get("type") == "arrow":
+            for side in ("startBinding", "endBinding"):
+                binding = el.get(side)
+                if binding:
+                    target_id = binding.get("elementId")
+                    target = by_id.get(target_id)
+                    if not target:
+                        errors.append(
+                            f"Arrow '{eid}' {side} target '{target_id}' does not exist"
+                        )
+                    elif eid not in _bound_ids_of(target):
+                        errors.append(
+                            f"Target '{target_id}' boundElements missing arrow '{eid}'"
+                        )
+
+        for bid in _bound_ids_of(el):
+            if bid not in by_id:
+                errors.append(f"Element '{eid}' boundElements references missing '{bid}'")
+    return errors
+
+
+def _validate_scene(scene: dict) -> list[str]:
+    errors: list[str] = []
+    if scene.get("type") != "excalidraw":
+        errors.append(f"Expected scene type 'excalidraw', got {scene.get('type')!r}")
+    if scene.get("version") != 2:
+        errors.append(f"Expected scene version 2, got {scene.get('version')!r}")
+
+    elements = scene.get("elements")
+    if not isinstance(elements, list) or not elements:
+        errors.append("'elements' must be a non-empty list")
+        return errors
+
+    by_id, index_errors = _index_elements(elements)
+    errors.extend(index_errors)
+    errors.extend(_validate_element_bindings(by_id))
+    return errors
+
+
 def validate_file(path: str) -> tuple[bool, list[str]]:
     """Validate an Obsidian .excalidraw.md or raw .excalidraw file."""
     file_path = Path(path)
@@ -575,71 +701,7 @@ def validate_file(path: str) -> tuple[bool, list[str]]:
     if scene is None:
         return False, errors
 
-    if scene.get("type") != "excalidraw":
-        errors.append(f"Expected scene type 'excalidraw', got {scene.get('type')!r}")
-    if scene.get("version") != 2:
-        errors.append(f"Expected scene version 2, got {scene.get('version')!r}")
-
-    elements = scene.get("elements")
-    if not isinstance(elements, list) or not elements:
-        errors.append("'elements' must be a non-empty list")
-        return False, errors
-
-    by_id: dict[str, dict] = {}
-    for el in elements:
-        if not isinstance(el, dict) or not el.get("id"):
-            errors.append("Element missing string 'id'")
-            continue
-        eid = el["id"]
-        if eid in by_id:
-            errors.append(f"Duplicate element id: {eid}")
-        by_id[eid] = el
-
-    for eid, el in by_id.items():
-        bound_ids = {
-            b.get("id") for b in (el.get("boundElements") or []) if isinstance(b, dict)
-        }
-        if el.get("type") == "text" and el.get("containerId"):
-            cid = el["containerId"]
-            container = by_id.get(cid)
-            if not container:
-                errors.append(f"Text '{eid}' containerId '{cid}' does not exist")
-            else:
-                c_bounds = {
-                    b.get("id")
-                    for b in (container.get("boundElements") or [])
-                    if isinstance(b, dict)
-                }
-                if eid not in c_bounds:
-                    errors.append(
-                        f"Container '{cid}' boundElements missing bound text '{eid}'"
-                    )
-
-        if el.get("type") == "arrow":
-            for side in ("startBinding", "endBinding"):
-                binding = el.get(side)
-                if binding:
-                    target_id = binding.get("elementId")
-                    target = by_id.get(target_id)
-                    if not target:
-                        errors.append(
-                            f"Arrow '{eid}' {side} target '{target_id}' does not exist"
-                        )
-                    else:
-                        t_bounds = {
-                            b.get("id")
-                            for b in (target.get("boundElements") or [])
-                            if isinstance(b, dict)
-                        }
-                        if eid not in t_bounds:
-                            errors.append(
-                                f"Target '{target_id}' boundElements missing arrow '{eid}'"
-                            )
-
-        for bid in bound_ids:
-            if bid not in by_id:
-                errors.append(f"Element '{eid}' boundElements references missing '{bid}'")
-
+    errors.extend(_validate_scene(scene))
     return len(errors) == 0, errors
 
 
@@ -681,6 +743,10 @@ def main() -> int:
     )
     spec = json.loads(raw_spec)
     scene, text_elements, element_links = build_scene(spec)
+    scene_errs = _validate_scene(scene)
+    if scene_errs:
+        print(f"[ERROR] Generated invalid scene: {scene_errs}", file=sys.stderr)
+        return 1
     output_text = (
         render_obsidian_md(spec, scene, text_elements, element_links)
         if args.format == "obsidian"
