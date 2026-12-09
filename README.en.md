@@ -106,7 +106,7 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
   ./install.sh tmux
   ```
 
-* Select & link terminal emulator (Alacritty [default] / WezTerm / skip; cleans unselected repo symlinks)
+* Install & link terminal emulator (WezTerm [default] / skip; cleans repo symlinks when skipped)
 
   ```bash
   ./install.sh terminal
@@ -161,8 +161,7 @@ dotconfig/
 ├── git/                          # Global .gitconfig (histogram diff, SSH signing) & .gitignore
 ├── agents/                       # Claude, Gemini/AGY, Codex harness (agents/shared/ SSoT)
 ├── ide/                          # Antigravity IDE / VS Code (18 extensions) & IntelliJ IDEA
-├── alacritty/                    # Alacritty config (default terminal selection)
-├── wezterm/                      # WezTerm Lua configuration (wezterm.lua)
+├── wezterm/                      # WezTerm Lua configuration (wezterm.lua, default terminal)
 ├── tmux/                         # Tmux config (TPM & 9 plugins)
 ├── docker/formatter/             # Multi-language ephemeral formatter image (non-root, pinned SHA-256)
 └── tests/                        # Bash 3.2 installer tests (79 cases) & Python unit tests (20 cases)
