@@ -23,7 +23,7 @@ flowchart TD
 
     Inst --> Pkg["Homebrew / Rootless Linuxbrew & Nerd Fonts"]
     Inst --> Git["Multi-Account Git & Scoped SSH"]
-    Inst --> Zsh["Zsh (.zshrc, .p10k.zsh) & Tmux / WezTerm"]
+    Inst --> Zsh["Zsh (.zshrc, .p10k.zsh) & Tmux / Herdr TUI / WezTerm"]
     Inst --> Nvim["Neovim (LazyVim) & 9 Plugins"]
     Inst --> Ide["Antigravity IDE / VS Code / IntelliJ (18 Extensions)"]
     Inst --> Agents["AI Agents (Claude Code, Gemini CLI, Codex)"]
@@ -99,10 +99,11 @@ CLI and headless foundations run first, followed by optional interactive Git acc
 | **2** | `link_git_base` | `~/.gitconfig`, `~/.gitignore` symlinks | Establishes Git defaults before later clones |
 | **3** | `link_zsh` | Oh My Zsh, `.zshrc`/`.zprofile`/`.p10k.zsh`, P10k, plugins | Sets `/etc/shells` & `chsh -s zsh` on Ubuntu `sudo` |
 | **4** | `link_tmux` | `~/.tmux.conf`, TPM clone, 9 Tmux plugins | OSC 52 clipboard & conditional battery bar |
-| **5** | `link_nvim` | `~/.config/nvim` symlink | LazyVim + 9 custom plugins |
-| **6** | `link_agents` | MCP sync, rules, 13 subagents, skills, `hook.py`, 3 CLIs | Supports `--skip-agents-cli`; warns on CLI install failure |
-| **7** | `setup_git_accounts` | Single/multi workspaces, `ed25519` keys, `includeIf`, `pbcopy` prompts | Blank Account 1 skips; blank Account 2 enables single-account mode |
-| **8** | `run_gui_phase`<br>(`fonts`, `terminal`, `ide`) | Nerd Fonts, `wezterm`/`none`, IDE configs & 18 extensions | Default on macOS; skipped on headless Linux unless `--gui` |
+| **5** | `link_herdr` | Herdr TUI (`herdr`) CLI install & `~/.config/herdr/config.toml` | File-level symlink (isolates runtime sockets, logs & sessions) |
+| **6** | `link_nvim` | `~/.config/nvim` symlink | LazyVim + 9 custom plugins |
+| **7** | `link_agents` | MCP sync, rules, 13 subagents, skills, `hook.py`, 3 CLIs | Supports `--skip-agents-cli`; warns on CLI install failure |
+| **8** | `setup_git_accounts` | Single/multi workspaces, `ed25519` keys, `includeIf`, `pbcopy` prompts | Blank Account 1 skips; blank Account 2 enables single-account mode |
+| **9** | `run_gui_phase`<br>(`fonts`, `terminal`, `ide`) | Nerd Fonts, `wezterm`/`none`, IDE configs & 18 extensions | Default on macOS; skipped on headless Linux unless `--gui` |
 
 ---
 
@@ -114,6 +115,7 @@ CLI and headless foundations run first, followed by optional interactive Git acc
 | **Zsh** | `zsh/{.zshrc,.zprofile,.p10k.zsh}` | `~/.zshrc`, `~/.zprofile`, `~/.p10k.zsh` | Same as macOS | File symlinks + OMZ, P10k & plugin bootstrap |
 | **Git** | `git/{.gitconfig,.gitignore}` | `~/.gitconfig`, `~/.gitignore`, `~/Projects/<account>/` | Same as macOS | File symlinks + `includeIf` SSH & signing |
 | **Tmux** | `tmux/tmux.conf` | `~/.tmux.conf` | Same as macOS | File symlink + auto TPM & 9 Tmux plugins sync |
+| **Herdr TUI** | `herdr/config.toml` | `~/.config/herdr/config.toml` | Same as macOS | File symlink + official TUI install (`~/.local/bin/herdr`) |
 | **Terminal & Fonts** | `wezterm/wezterm.lua` | `~/.wezterm.lua`, `~/Library/Fonts` | Same + `~/.config/wezterm/wezterm.lua`, `~/.local/share/fonts` | WezTerm (default) / skip link + GUI-phase fonts |
 | **Claude** | `agents/shared/*`, `agents/claude/settings.json` | `~/.claude/{CLAUDE.md,rules,agents,skills/*,hooks,settings.json}` | Same as macOS | Shared rules, subagents, skills, hooks + CLI |
 | **Gemini / AGY** | `agents/shared/*`, `agents/gemini/*` | `~/.gemini/{GEMINI.md,agents}`, `~/.gemini/config/{rules,hooks,mcp_config.json,skills/*}` | Same as macOS | Shared rules, skills, MCP + `agy` CLI |

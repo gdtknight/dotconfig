@@ -1,0 +1,51 @@
+onboarding = false
+
+[theme]
+name = "catppuccin"
+
+[theme.custom]
+panel_bg = "reset"
+sidebar_bg = "reset"
+
+[keys]
+# Prefix (tmux: C-a)
+prefix = "ctrl+a"
+
+# Session & Config (tmux: d, r)
+detach = "prefix+d"
+reload_config = "prefix+r"
+resize_mode = "prefix+shift+r"
+
+# Pane split & zoom (tmux: |, -, m)
+split_vertical = "prefix+|"
+split_horizontal = "prefix+minus"
+zoom = "prefix+m"
+
+# Pane resize (tmux: H/J/K/L)
+resize_pane_left = "prefix+shift+h"
+resize_pane_down = "prefix+shift+j"
+resize_pane_up = "prefix+shift+k"
+resize_pane_right = "prefix+shift+l"
+
+# Tab navigation & management (tmux: C-M-h/l/x, <, >, ,)
+previous_tab = "ctrl+alt+h"
+next_tab = "ctrl+alt+l"
+close_tab = "ctrl+alt+x"
+move_tab_previous = "prefix+<"
+move_tab_next = "prefix+>"
+rename_tab = "prefix+comma"
+
+[ui]
+pane_outer_borders = true
+pane_gaps = true
+prompt_new_tab_name = false
+pane_scrollbars = true
+show_agent_labels_on_pane_borders = true
+tab_bar_right = [{ type = "zoom" }, { type = "datetime" }]
+tab_bar_right_separator = " | "
+agent_panel_sort = "priority"
+
+[experimental]
+switch_ascii_input_source_in_prefix = true
+reveal_hidden_cursor_for_cjk_ime = true
+cjk_ime_agents = ["claude", "codex", "gemini", "opencode"]
