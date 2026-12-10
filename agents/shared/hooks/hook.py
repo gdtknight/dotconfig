@@ -866,11 +866,7 @@ def get_target_app():
     if "WEZTERM_EXECUTABLE" in os.environ:
         return "WezTerm", "com.github.wez.wezterm"
 
-    # 3. Alacritty 환경 감지
-    if "ALACRITTY_LOG" in os.environ or "ALACRITTY_SOCKET" in os.environ:
-        return "Alacritty", "org.alacritty"
-
-    # 4. 기타 터미널 및 VS Code 감지
+    # 3. 기타 터미널 및 VS Code 감지
     term_prog = os.environ.get("TERM_PROGRAM", "").lower()
     if "vscode" in term_prog:
         return "Antigravity IDE", "com.google.antigravity-ide"
@@ -879,7 +875,7 @@ def get_target_app():
     elif "apple_terminal" in term_prog:
         return "Terminal", "com.apple.Terminal"
 
-    # 5. 기본값: Antigravity IDE
+    # 4. 기본값: Antigravity IDE
     return "Antigravity IDE", "com.google.antigravity-ide"
 
 

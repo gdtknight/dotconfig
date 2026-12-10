@@ -141,11 +141,11 @@ for m in nvim tmux git agents fonts; do
 done
 
 # 7. normalize_terminal_choice
-assert_eq "alacritty" "$(normalize_terminal_choice "alacritty")" "terminal alacritty"
-assert_eq "alacritty" "$(normalize_terminal_choice "ALACRITTY")" "terminal ALACRITTY"
+assert_eq "wezterm"   "$(normalize_terminal_choice "wezterm")"   "terminal wezterm"
 assert_eq "wezterm"   "$(normalize_terminal_choice "WezTerm")"   "terminal WezTerm"
 assert_eq "none"      "$(normalize_terminal_choice "none")"      "terminal none"
 assert_eq "none"      "$(normalize_terminal_choice "skip")"      "terminal skip"
+assert_fail "terminal alacritty invalid" normalize_terminal_choice "alacritty"
 assert_fail "terminal kitty invalid" normalize_terminal_choice "kitty"
 
 # 8. validate_git_accounts

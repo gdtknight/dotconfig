@@ -23,7 +23,7 @@ flowchart TD
 
     Inst --> Pkg["Homebrew / Rootless Linuxbrew & Nerd Fonts"]
     Inst --> Git["Multi-Account Git & Scoped SSH"]
-    Inst --> Zsh["Zsh (.zshrc, .p10k.zsh) & Tmux / Alacritty / WezTerm"]
+    Inst --> Zsh["Zsh (.zshrc, .p10k.zsh) & Tmux / WezTerm"]
     Inst --> Nvim["Neovim (LazyVim) & 9개 플러그인"]
     Inst --> Ide["Antigravity IDE / VS Code / IntelliJ (18개 확장)"]
     Inst --> Agents["AI Agents (Claude Code, Gemini CLI, Codex)"]
@@ -104,7 +104,7 @@ CLI·무인 기반 레이어를 먼저 구성하고 대화형 Git 계정 설정 
 | **5** | `link_nvim` | `~/.config/nvim` 심볼릭 링크 | `LazyVim` 및 커스텀 플러그인 9종 |
 | **6** | `link_agents` | MCP 동기화, 3사 규칙·서브에이전트 13종·스킬·훅 링크, CLI 3종 | `--skip-agents-cli` 지원, CLI 실패 시 계속 진행 |
 | **7** | `setup_git_accounts` | 단일/멀티 계정 워크스페이스, `ed25519` 키 발급, `includeIf` | 계정 1 비움 시 건너뛰기, 계정 2 비움 시 단일 모드 |
-| **8** | `run_gui_phase`<br>(`fonts`, `terminal`, `ide`) | Nerd Fonts, Alacritty/WezTerm 선택 링크, IDE 설정·확장 18종 | macOS 기본 실행 / Linux GUI 감지 시에만 실행(`--gui`·`--headless`) |
+| **8** | `run_gui_phase`<br>(`fonts`, `terminal`, `ide`) | Nerd Fonts, WezTerm 선택 링크, IDE 설정·확장 18종 | macOS 기본 실행 / Linux GUI 감지 시에만 실행(`--gui`·`--headless`) |
 
 ---
 
@@ -116,7 +116,7 @@ CLI·무인 기반 레이어를 먼저 구성하고 대화형 Git 계정 설정 
 | **Zsh** | `zsh/{.zshrc,.zprofile,.p10k.zsh}` | `~/.zshrc`, `~/.zprofile`, `~/.p10k.zsh` | 동일 | 파일 링크 + OMZ/P10k/플러그인 부트스트랩 |
 | **Git** | `git/{.gitconfig,.gitignore}` | `~/.gitconfig`, `~/.gitignore`, `~/Projects/<account>/` | 동일 | 파일 링크 + `includeIf` SSH/서명 격리 |
 | **Tmux** | `tmux/tmux.conf` | `~/.tmux.conf` | 동일 | 파일 링크 + TPM & 플러그인 9종 동기화 |
-| **Terminal & Fonts** | `alacritty`, `wezterm/wezterm.lua` | `~/.config/alacritty` 또는 `~/.wezterm.lua`, `~/Library/Fonts` | 동일 + `~/.config/wezterm/wezterm.lua`, `~/.local/share/fonts` | Alacritty(기본)/WezTerm 택 1 + GUI 단계 폰트 |
+| **Terminal & Fonts** | `wezterm/wezterm.lua` | `~/.wezterm.lua`, `~/Library/Fonts` | 동일 + `~/.config/wezterm/wezterm.lua`, `~/.local/share/fonts` | WezTerm(기본)/건너뛰기 링크 + GUI 단계 폰트 |
 | **Claude Code** | `agents/shared/*`, `agents/claude/settings.json` | `~/.claude/{CLAUDE.md,rules,agents,skills/*,hooks,settings.json}` | 동일 | 공용 규칙·서브에이전트·스킬·훅 + CLI |
 | **Gemini / AGY** | `agents/shared/*`, `agents/gemini/*` | `~/.gemini/{GEMINI.md,agents}`, `~/.gemini/config/{rules,hooks,mcp_config.json,skills/*}` | 동일 | 공용 규칙·스킬·MCP + `agy` CLI |
 | **Codex** | `agents/shared/*`, `agents/codex/*` | `~/.codex/{AGENTS.md,config.toml,rules,agents,hooks,skills/*/SKILL.md}` | 동일 | 공용 규칙·스킬·TOML 래퍼 + CLI |

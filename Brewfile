@@ -34,8 +34,7 @@ if OS.mac?
   cask "alfred"
   cask "rectangle"
   cask "orbstack"
-  # 터미널 에뮬레이터(alacritty 기본 / wezterm)는 './install.sh terminal' 단계에서 선택 설치
-  # cask "alacritty"
+  # 터미널 에뮬레이터(wezterm)는 './install.sh terminal' 단계에서 선택 설치
   # cask "wezterm"
   # cask "ghostty"
   cask "font-d2coding-nerd-font"

@@ -23,7 +23,7 @@ flowchart TD
 
     Inst --> Pkg["Homebrew / Rootless Linuxbrew & Nerd Fonts"]
     Inst --> Git["Multi-Account Git & Scoped SSH"]
-    Inst --> Zsh["Zsh (.zshrc, .p10k.zsh) & Tmux / Alacritty / WezTerm"]
+    Inst --> Zsh["Zsh (.zshrc, .p10k.zsh) & Tmux / WezTerm"]
     Inst --> Nvim["Neovim (LazyVim) & 9 Plugins"]
     Inst --> Ide["Antigravity IDE / VS Code / IntelliJ (18 Extensions)"]
     Inst --> Agents["AI Agents (Claude Code, Gemini CLI, Codex)"]
@@ -102,7 +102,7 @@ CLI and headless foundations run first, followed by optional interactive Git acc
 | **5** | `link_nvim` | `~/.config/nvim` symlink | LazyVim + 9 custom plugins |
 | **6** | `link_agents` | MCP sync, rules, 13 subagents, skills, `hook.py`, 3 CLIs | Supports `--skip-agents-cli`; warns on CLI install failure |
 | **7** | `setup_git_accounts` | Single/multi workspaces, `ed25519` keys, `includeIf`, `pbcopy` prompts | Blank Account 1 skips; blank Account 2 enables single-account mode |
-| **8** | `run_gui_phase`<br>(`fonts`, `terminal`, `ide`) | Nerd Fonts, `alacritty`/`wezterm`/`none`, IDE configs & 18 extensions | Default on macOS; skipped on headless Linux unless `--gui` |
+| **8** | `run_gui_phase`<br>(`fonts`, `terminal`, `ide`) | Nerd Fonts, `wezterm`/`none`, IDE configs & 18 extensions | Default on macOS; skipped on headless Linux unless `--gui` |
 
 ---
 
@@ -114,7 +114,7 @@ CLI and headless foundations run first, followed by optional interactive Git acc
 | **Zsh** | `zsh/{.zshrc,.zprofile,.p10k.zsh}` | `~/.zshrc`, `~/.zprofile`, `~/.p10k.zsh` | Same as macOS | File symlinks + OMZ, P10k & plugin bootstrap |
 | **Git** | `git/{.gitconfig,.gitignore}` | `~/.gitconfig`, `~/.gitignore`, `~/Projects/<account>/` | Same as macOS | File symlinks + `includeIf` SSH & signing |
 | **Tmux** | `tmux/tmux.conf` | `~/.tmux.conf` | Same as macOS | File symlink + auto TPM & 9 Tmux plugins sync |
-| **Terminal & Fonts** | `alacritty`, `wezterm/wezterm.lua` | `~/.config/alacritty` or `~/.wezterm.lua`, `~/Library/Fonts` | Same + `~/.config/wezterm/wezterm.lua`, `~/.local/share/fonts` | Exclusive Alacritty (default) / WezTerm link + GUI-phase fonts |
+| **Terminal & Fonts** | `wezterm/wezterm.lua` | `~/.wezterm.lua`, `~/Library/Fonts` | Same + `~/.config/wezterm/wezterm.lua`, `~/.local/share/fonts` | WezTerm (default) / skip link + GUI-phase fonts |
 | **Claude** | `agents/shared/*`, `agents/claude/settings.json` | `~/.claude/{CLAUDE.md,rules,agents,skills/*,hooks,settings.json}` | Same as macOS | Shared rules, subagents, skills, hooks + CLI |
 | **Gemini / AGY** | `agents/shared/*`, `agents/gemini/*` | `~/.gemini/{GEMINI.md,agents}`, `~/.gemini/config/{rules,hooks,mcp_config.json,skills/*}` | Same as macOS | Shared rules, skills, MCP + `agy` CLI |
 | **Codex** | `agents/shared/*`, `agents/codex/*` | `~/.codex/{AGENTS.md,config.toml,rules,agents,hooks,skills/*/SKILL.md}` | Same as macOS | Shared rules, skills, TOML wrappers + CLI |

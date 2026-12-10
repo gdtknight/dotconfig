@@ -106,7 +106,7 @@ macOS와 `sudo` 없는 Ubuntu 클러스터·컨테이너 환경을 하나의 선
   ./install.sh tmux
   ```
 
-* 터미널 선택 설치 및 링크 (Alacritty 기본 / WezTerm / 건너뛰기, 미선택 링크 자동 정리)
+* 터미널 설치 및 링크 (WezTerm 기본 / 건너뛰기, 미선택 시 링크 자동 정리)
 
   ```bash
   ./install.sh terminal
@@ -161,8 +161,7 @@ dotconfig/
 ├── git/                          # 전역 .gitconfig (histogram diff, SSH 서명) & .gitignore
 ├── agents/                       # Claude, Gemini/AGY, Codex 통합 하네스 (agents/shared/ SSoT)
 ├── ide/                          # Antigravity IDE / VS Code (18종 확장) & IntelliJ IDEA
-├── alacritty/                    # Alacritty 설정 (터미널 기본 선택 대상)
-├── wezterm/                      # WezTerm Lua 설정 (wezterm.lua)
+├── wezterm/                      # WezTerm Lua 설정 (wezterm.lua, 기본 터미널)
 ├── tmux/                         # Tmux 설정 (TPM & 플러그인 9종)
 ├── docker/formatter/             # 다국어 단발성 포매터 Docker 이미지 (비루트, 버전·SHA-256 고정)
 └── tests/                        # Bash 3.2 인스톨러 단위 테스트(79건) & Python 단위 테스트(20건)

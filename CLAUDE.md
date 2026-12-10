@@ -32,7 +32,7 @@ This repository is the central configuration repository managing macOS and Linux
    - Manage Antigravity IDE (`settings.json`, `keybindings.json`) and extension lists (`extensions.txt`) declaratively.
    - After installing new extensions inside the IDE, export them to `extensions.txt` with `./install.sh --dump-extensions`.
 
-4. **Shell & Terminal Tools (`zsh/`, `alacritty/`, `wezterm/`, `tmux/`)**:
+4. **Shell & Terminal Tools (`zsh/`, `wezterm/`, `tmux/`)**:
    - Ensure Oh My Zsh, Powerlevel10k, Tmux plugins (TPM), and Nerd Fonts (D2Coding, ComicShannsMono, including macOS CoreText registration) bootstrap cleanly during `install.sh`.
 
 ---
