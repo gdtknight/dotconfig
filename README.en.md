@@ -58,7 +58,7 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
 
 ### 2. Local Repository Execution
 
-* `all` order: `packages` → `git` (base) → `zsh` → `tmux` → `nvim` → `agents` → `git` (accounts) → GUI phase (`fonts` → `terminal` → `ide`, skipped on headless Linux)
+* `all` order: `packages` → `git` (base) → `zsh` → `tmux` → `herdr` → `nvim` → `agents` → `git` (accounts) → GUI phase (`fonts` → `terminal` → `ide`, skipped on headless Linux)
 * Flags: `-f` / `--force`, `--terminal <name>`, `--use-apt` / `--rootless`, `--gui` / `--headless`, `--skip-agents-cli`
 
 * Preview all symlinks and actions
@@ -74,7 +74,7 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
   ```
 
 <details>
-<summary>Expand individual module commands (11)</summary>
+<summary>Expand individual module commands (12)</summary>
 
 * Bootstrap & sync packages (macOS Homebrew, Ubuntu `sudo` apt+CLI, or rootless Linuxbrew)
 
@@ -104,6 +104,12 @@ Checks prerequisites, clones to `~/.dotconfig`, and links modules on a clean mac
 
   ```bash
   ./install.sh tmux
+  ```
+
+* Install Herdr TUI (`herdr`) if missing & link `~/.config/herdr/config.toml`
+
+  ```bash
+  ./install.sh herdr
   ```
 
 * Install & link terminal emulator (WezTerm [default] / skip; cleans repo symlinks when skipped)
@@ -163,8 +169,9 @@ dotconfig/
 ├── ide/                          # Antigravity IDE / VS Code (18 extensions) & IntelliJ IDEA
 ├── wezterm/                      # WezTerm Lua configuration (wezterm.lua, default terminal)
 ├── tmux/                         # Tmux config (TPM & 9 plugins)
+├── herdr/                        # Herdr TUI config (config.toml, file-level symlink)
 ├── docker/formatter/             # Multi-language ephemeral formatter image (non-root, pinned SHA-256)
-└── tests/                        # Bash 3.2 installer tests (79 cases) & Python unit tests (20 cases)
+└── tests/                        # Bash 3.2 installer tests (80 cases) & Python unit tests (20 cases)
 ```
 
 ---

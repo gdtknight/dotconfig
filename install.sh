@@ -197,12 +197,13 @@ Modules:
   git             Link Git global configuration & multi-account workspaces (~/Projects)
   zsh             Link Zsh, Oh My Zsh, Powerlevel10k & set zsh as default login shell when permitted
   tmux            Link ~/.tmux.conf, install TPM & sync Tmux plugins
+  herdr           Install Herdr TUI (if missing) & link ~/.config/herdr/config.toml
   terminal        Configure WezTerm terminal emulator (wezterm [default], none) with auto-cleanup
   nvim            Link Neovim configuration (~/.config/nvim)
   ide             Link IDE configurations (Antigravity IDE, IntelliJ) & sync extensions
   agents          Link Agent configurations (Claude, Gemini, Codex)
   formatter, docker Build the dotconfig-formatter Docker image (Prettier, Ruff, Clang-format, StyLua, Google-Java-Format)
-  all             Run CLI setup (packages -> git base -> zsh -> tmux -> nvim -> agents -> git accounts), then GUI modules (fonts -> terminal -> ide) if GUI is detected
+  all             Run CLI setup (packages -> git base -> zsh -> tmux -> herdr -> nvim -> agents -> git accounts), then GUI modules (fonts -> terminal -> ide) if GUI is detected
 
 Options:
   -n, --dry-run       Preview actions without creating symlinks or modifying files
@@ -1512,6 +1513,15 @@ link_tmux() {
   fi
 }
 
+link_herdr() {
+  log_info "Configuring Herdr TUI (~/.config/herdr/config.toml)..."
+  install_agent_cli_if_missing "Herdr TUI" "herdr" "https://herdr.dev/install.sh" "sh"
+  if [ "$DRY_RUN" = false ]; then
+    mkdir -p "${HOME}/.config/herdr"
+  fi
+  link_target "${REPO_DIR}/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
+}
+
 normalize_terminal_choice() {
   local raw
   raw="$(echo "$1" | tr '[:upper:]' '[:lower:]')"
@@ -2240,7 +2250,7 @@ main() {
         fi
         shift
         ;;
-      nvim|agents|ide|git|zsh|tmux|terminal|fonts|formatter|docker|packages|brew|all)
+      nvim|agents|ide|git|zsh|tmux|herdr|terminal|fonts|formatter|docker|packages|brew|all)
         MODULES+=("$1")
         shift
         ;;
@@ -2276,6 +2286,7 @@ main() {
       git)              link_git ;;
       zsh)              link_zsh ;;
       tmux)             link_tmux ;;
+      herdr)            link_herdr ;;
       terminal)         link_terminal ;;
       fonts)            install_fonts ;;
       formatter|docker) build_formatter ;;
@@ -2285,6 +2296,7 @@ main() {
         link_git_base
         link_zsh
         link_tmux
+        link_herdr
         link_nvim
         link_agents
         setup_git_accounts

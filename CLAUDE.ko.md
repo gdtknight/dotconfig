@@ -29,7 +29,7 @@ macOS 및 Linux 환경 설정(Neovim, LLM 에이전트, IDE, 셸, 터미널 도�
 3. **IDE 및 확장 프로그램 (`ide/`)**:
    - Antigravity IDE 설정(`settings.json`), 키바인딩(`keybindings.json`), 확장 목록(`extensions.txt`) 선언적 관리
    - IDE 내 새 확장 설치 시 `./install.sh --dump-extensions`로 `extensions.txt` 역동기화
-4. **셸 및 터미널 도구 (`zsh/`, `wezterm/`, `tmux/`)**:
+4. **셸 및 터미널 도구 (`zsh/`, `wezterm/`, `tmux/`, `herdr/`)**:
    - Oh My Zsh, Powerlevel10k, Tmux 플러그인(TPM), Nerd Fonts(D2Coding, ComicShannsMono, macOS CoreText 등록 포함)의 `install.sh` 실행 시 자동 부트스트랩 보장
 
 ---

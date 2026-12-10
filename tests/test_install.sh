@@ -134,7 +134,7 @@ for m in all packages brew zsh; do
   MODULES=("$m")
   assert_ok "modules_need_sudo '$m'" modules_need_sudo
 done
-for m in nvim tmux git agents fonts; do
+for m in nvim tmux herdr git agents fonts; do
   # shellcheck disable=SC2034
   MODULES=("$m")
   assert_fail "modules_need_sudo '$m' false" modules_need_sudo
