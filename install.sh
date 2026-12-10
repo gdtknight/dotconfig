@@ -197,17 +197,18 @@ Modules:
   git             Link Git global configuration & multi-account workspaces (~/Projects)
   zsh             Link Zsh, Oh My Zsh, Powerlevel10k & set zsh as default login shell when permitted
   tmux            Link ~/.tmux.conf, install TPM & sync Tmux plugins
-  terminal        Select & configure terminal emulator (Alacritty [default], WezTerm, none) with auto-cleanup
+  herdr           Install Herdr TUI (if missing) & link ~/.config/herdr/config.toml
+  terminal        Configure WezTerm terminal emulator (wezterm [default], none) with auto-cleanup
   nvim            Link Neovim configuration (~/.config/nvim)
   ide             Link IDE configurations (Antigravity IDE, IntelliJ) & sync extensions
   agents          Link Agent configurations (Claude, Gemini, Codex)
   formatter, docker Build the dotconfig-formatter Docker image (Prettier, Ruff, Clang-format, StyLua, Google-Java-Format)
-  all             Run CLI setup (packages -> git base -> zsh -> tmux -> nvim -> agents -> git accounts), then GUI modules (fonts -> terminal -> ide) if GUI is detected
+  all             Run CLI setup (packages -> git base -> zsh -> tmux -> herdr -> nvim -> agents -> git accounts), then GUI modules (fonts -> terminal -> ide) if GUI is detected
 
 Options:
   -n, --dry-run       Preview actions without creating symlinks or modifying files
   -f, --force         Force overwrite / relink or re-prompt terminal selection
-  --terminal <name>   Pre-select terminal emulator: alacritty (default), wezterm, or none
+  --terminal <name>   Pre-select terminal emulator: wezterm (default) or none
   --use-apt           Force Ubuntu sudo/apt package path on Linux (falls back to rootless if unavailable)
   --rootless          Force rootless Linuxbrew path on Linux even if sudo is available
   --gui               Force GUI phase (fonts, terminal, ide) on Linux
@@ -218,7 +219,7 @@ Options:
 
 Environment Variables:
   DOTCONFIG_DIR             Target repository directory (Default: ~/.dotconfig)
-  DOTCONFIG_TERMINAL        Pre-select terminal emulator (alacritty, wezterm, none)
+  DOTCONFIG_TERMINAL        Pre-select terminal emulator (wezterm, none)
   DOTCONFIG_PRIVILEGE       Override Linux privilege mode (apt | rootless)
   DOTCONFIG_UI              Override UI detection (gui | headless)
   DOTCONFIG_SKIP_AGENTS_CLI Set to 1 to skip installing agy, claude, and codex CLIs
@@ -228,7 +229,7 @@ Examples:
   $(basename "$0") --dry-run
   $(basename "$0") tmux
   $(basename "$0") --headless all
-  $(basename "$0") --terminal alacritty terminal
+  $(basename "$0") --terminal wezterm terminal
   $(basename "$0") all
 EOF
 }
@@ -1512,11 +1513,19 @@ link_tmux() {
   fi
 }
 
+link_herdr() {
+  log_info "Configuring Herdr TUI (~/.config/herdr/config.toml)..."
+  install_agent_cli_if_missing "Herdr TUI" "herdr" "https://herdr.dev/install.sh" "sh"
+  if [ "$DRY_RUN" = false ]; then
+    mkdir -p "${HOME}/.config/herdr"
+  fi
+  link_target "${REPO_DIR}/herdr/config.toml" "${HOME}/.config/herdr/config.toml"
+}
+
 normalize_terminal_choice() {
   local raw
   raw="$(echo "$1" | tr '[:upper:]' '[:lower:]')"
   case "$raw" in
-    alacritty) echo "alacritty" ;;
     wezterm)   echo "wezterm" ;;
     none|skip) echo "none" ;;
     *)         return 1 ;;
@@ -1544,7 +1553,7 @@ select_terminal() {
   # 1) Explicit flag (--terminal) or environment variable (DOTCONFIG_TERMINAL)
   if [ -n "$TERMINAL_CHOICE" ]; then
     if ! SELECTED_TERMINAL="$(normalize_terminal_choice "$TERMINAL_CHOICE")"; then
-      log_warn "Invalid terminal choice: ${TERMINAL_CHOICE} (expected: alacritty, wezterm, none)"
+      log_warn "Invalid terminal choice: ${TERMINAL_CHOICE} (expected: wezterm, none)"
       exit 1
     fi
     save_terminal_choice "$term_env" "$SELECTED_TERMINAL"
@@ -1572,27 +1581,25 @@ select_terminal() {
     echo ""
     echo -e "${COLOR_BLUE}============================================================${COLOR_RESET}"
     echo -e "${COLOR_BLUE}[터미널 에뮬레이터 선택]${COLOR_RESET} 설치 및 링크할 터미널을 선택하세요."
-    echo "  1) Alacritty (기본값)"
-    echo "  2) WezTerm"
-    echo "  3) 건너뛰기 (GUI 터미널 설정 안 함)"
+    echo "  1) WezTerm (기본값)"
+    echo "  2) 건너뛰기 (GUI 터미널 설정 안 함)"
     echo -e "${COLOR_BLUE}============================================================${COLOR_RESET}"
-    read_prompt "선택 [1/2/3] (Enter = 1): " _term_input || _term_input=""
+    read_prompt "선택 [1/2] (Enter = 1): " _term_input || _term_input=""
 
     case "$(echo "$_term_input" | tr '[:upper:]' '[:lower:]')" in
-      ""|1|alacritty) SELECTED_TERMINAL="alacritty" ;;
-      2|wezterm)      SELECTED_TERMINAL="wezterm" ;;
-      3|none|skip)    SELECTED_TERMINAL="none" ;;
+      ""|1|wezterm) SELECTED_TERMINAL="wezterm" ;;
+      2|none|skip)  SELECTED_TERMINAL="none" ;;
       *)
-        log_warn "Invalid selection '${_term_input}'; defaulting to 'alacritty'."
-        SELECTED_TERMINAL="alacritty"
+        log_warn "Invalid selection '${_term_input}'; defaulting to 'wezterm'."
+        SELECTED_TERMINAL="wezterm"
         ;;
     esac
     save_terminal_choice "$term_env" "$SELECTED_TERMINAL"
     return 0
   fi
 
-  # 4) Non-interactive fallback: default to Alacritty
-  SELECTED_TERMINAL="alacritty"
+  # 4) Non-interactive fallback: default to WezTerm
+  SELECTED_TERMINAL="wezterm"
   log_info "Non-interactive mode: defaulting terminal emulator to '${SELECTED_TERMINAL}'."
   save_terminal_choice "$term_env" "$SELECTED_TERMINAL"
 }
@@ -1630,16 +1637,10 @@ install_terminal_cask() {
 }
 
 link_terminal() {
-  log_info "Configuring Terminal Emulator (Alacritty / WezTerm)..."
+  log_info "Configuring Terminal Emulator (WezTerm)..."
   select_terminal
 
   case "$SELECTED_TERMINAL" in
-    alacritty)
-      install_terminal_cask "alacritty" "/Applications/Alacritty.app" "alacritty"
-      link_target "${REPO_DIR}/alacritty" "${HOME}/.config/alacritty"
-      unlink_repo_target "${REPO_DIR}/wezterm/wezterm.lua" "${HOME}/.wezterm.lua"
-      unlink_repo_target "${REPO_DIR}/wezterm/wezterm.lua" "${HOME}/.config/wezterm/wezterm.lua"
-      ;;
     wezterm)
       install_terminal_cask "wezterm" "/Applications/WezTerm.app" "wezterm"
       link_target "${REPO_DIR}/wezterm/wezterm.lua" "${HOME}/.wezterm.lua"
@@ -1649,11 +1650,9 @@ link_terminal() {
         fi
         link_target "${REPO_DIR}/wezterm/wezterm.lua" "${HOME}/.config/wezterm/wezterm.lua"
       fi
-      unlink_repo_target "${REPO_DIR}/alacritty" "${HOME}/.config/alacritty"
       ;;
     none)
       log_info "Skipping GUI terminal emulator installation and configuration."
-      unlink_repo_target "${REPO_DIR}/alacritty" "${HOME}/.config/alacritty"
       unlink_repo_target "${REPO_DIR}/wezterm/wezterm.lua" "${HOME}/.wezterm.lua"
       unlink_repo_target "${REPO_DIR}/wezterm/wezterm.lua" "${HOME}/.config/wezterm/wezterm.lua"
       ;;
@@ -2234,11 +2233,11 @@ main() {
         ;;
       --terminal)
         if [ $# -lt 2 ]; then
-          log_warn "--terminal requires a value: alacritty | wezterm | none"
+          log_warn "--terminal requires a value: wezterm | none"
           exit 1
         fi
         if ! TERMINAL_CHOICE="$(normalize_terminal_choice "$2")"; then
-          log_warn "Invalid terminal option: $2 (expected: alacritty, wezterm, none)"
+          log_warn "Invalid terminal option: $2 (expected: wezterm, none)"
           exit 1
         fi
         shift 2
@@ -2246,12 +2245,12 @@ main() {
       --terminal=*)
         local_term_val="${1#*=}"
         if ! TERMINAL_CHOICE="$(normalize_terminal_choice "$local_term_val")"; then
-          log_warn "Invalid terminal option: ${local_term_val} (expected: alacritty, wezterm, none)"
+          log_warn "Invalid terminal option: ${local_term_val} (expected: wezterm, none)"
           exit 1
         fi
         shift
         ;;
-      nvim|agents|ide|git|zsh|tmux|terminal|fonts|formatter|docker|packages|brew|all)
+      nvim|agents|ide|git|zsh|tmux|herdr|terminal|fonts|formatter|docker|packages|brew|all)
         MODULES+=("$1")
         shift
         ;;
@@ -2287,6 +2286,7 @@ main() {
       git)              link_git ;;
       zsh)              link_zsh ;;
       tmux)             link_tmux ;;
+      herdr)            link_herdr ;;
       terminal)         link_terminal ;;
       fonts)            install_fonts ;;
       formatter|docker) build_formatter ;;
@@ -2296,6 +2296,7 @@ main() {
         link_git_base
         link_zsh
         link_tmux
+        link_herdr
         link_nvim
         link_agents
         setup_git_accounts

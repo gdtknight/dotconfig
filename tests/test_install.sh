@@ -134,18 +134,18 @@ for m in all packages brew zsh; do
   MODULES=("$m")
   assert_ok "modules_need_sudo '$m'" modules_need_sudo
 done
-for m in nvim tmux git agents fonts; do
+for m in nvim tmux herdr git agents fonts; do
   # shellcheck disable=SC2034
   MODULES=("$m")
   assert_fail "modules_need_sudo '$m' false" modules_need_sudo
 done
 
 # 7. normalize_terminal_choice
-assert_eq "alacritty" "$(normalize_terminal_choice "alacritty")" "terminal alacritty"
-assert_eq "alacritty" "$(normalize_terminal_choice "ALACRITTY")" "terminal ALACRITTY"
+assert_eq "wezterm"   "$(normalize_terminal_choice "wezterm")"   "terminal wezterm"
 assert_eq "wezterm"   "$(normalize_terminal_choice "WezTerm")"   "terminal WezTerm"
 assert_eq "none"      "$(normalize_terminal_choice "none")"      "terminal none"
 assert_eq "none"      "$(normalize_terminal_choice "skip")"      "terminal skip"
+assert_fail "terminal alacritty invalid" normalize_terminal_choice "alacritty"
 assert_fail "terminal kitty invalid" normalize_terminal_choice "kitty"
 
 # 8. validate_git_accounts
